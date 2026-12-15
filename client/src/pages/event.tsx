@@ -38,7 +38,7 @@ import {
   Scale, Coins, SplitSquareHorizontal, KeyRound, CalendarDays, RotateCcw, Landmark, Smartphone,
   Banknote, ChevronDown, ListChecks,
 } from "lucide-react";
-import type { Event, EventType, Member, Payment, PayoutPreference, ScheduleItem, SplitMode } from "@shared/schema";
+import type { Event, EventType, Member, Payment, PaymentInput, PayoutPreference, ScheduleItem, SplitMode } from "@shared/schema";
 import { EVENT_TYPES, MAX_SPLIT_WEIGHT, PAYOUT_PREFERENCES, PAYOUT_PREFERENCE_LABELS } from "@shared/schema";
 import { computeShares, splitYen } from "@shared/split";
 import {
@@ -91,6 +91,15 @@ interface PaymentDialogProps {
   prefill?: PaymentPrefill | null; // スケジュールからの変換時に指定
 }
 
+// API に送る支払いの内容（スケジュールからの変換時だけ scheduleItemId が付く）。
+type PaymentRequestBody = PaymentInput & { scheduleItemId?: number };
+
+// 保存処理に渡す引数。編集対象（original）は保存ボタンを押した時点の値で固定する。
+interface PaymentMutationVars {
+  original: Payment | null; // 編集時は元の支払い、追加時は null
+  body: PaymentRequestBody;
+}
+
 function PaymentDialog({ open, onOpenChange, eventId, members, payment, prefill }: PaymentDialogProps) {
   const { toast } = useToast();
   const queryClientHook = useQueryClient();
@@ -132,40 +141,46 @@ function PaymentDialog({ open, onOpenChange, eventId, members, payment, prefill 
 
   const paymentsKey = ["/api/events", eventId, "payments"];
 
-  // 楽観更新：ダイアログを閉じて一覧へ即時反映し、失敗した場合のみ巻き戻す
+  // 楽観更新：ダイアログを閉じて一覧へ即時反映し、失敗した場合のみ巻き戻す。
+  //
+  // 編集か追加かは引数の original で決め、props の payment / prefill はここで読まない。
+  // TanStack Query は実行中の mutation のコールバックを再描画のたびに最新のものへ
+  // 差し替える。onMutate でダイアログを閉じると親が editingPayment を null に戻すため、
+  // props を読む書き方では mutationFn が走る時点で「追加」に変わり、編集のたびに
+  // 元の支払いを残したまま新しい支払いが作られていた（金額が二重に計上される）。
   const mutation = useMutation({
-    mutationFn: async (data: Record<string, unknown>) => {
-      const url = isEdit
-        ? `/api/events/${eventId}/payments/${payment!.id}`
-        : `/api/events/${eventId}/payments`;
-      const res = await apiRequest(isEdit ? "PATCH" : "POST", url, data);
+    mutationFn: async ({ original, body }: PaymentMutationVars) => {
+      const res = original
+        ? await apiRequest("PATCH", `/api/events/${eventId}/payments/${original.id}`, body)
+        : await apiRequest("POST", `/api/events/${eventId}/payments`, body);
       return res.json();
     },
-    onMutate: async (data) => {
+    onMutate: async ({ original, body }) => {
       await queryClientHook.cancelQueries({ queryKey: paymentsKey });
       const prev = queryClientHook.getQueryData<Payment[]>(paymentsKey);
       const optimistic: Payment = {
-        id: payment?.id ?? -Date.now(),
+        id: original?.id ?? -Date.now(),
         eventId,
-        payerId: data.payerId as number,
-        amount: data.amount as number,
-        description: data.description as string,
-        splitMemberIds: JSON.stringify(data.splitMemberIds),
-        splitMode: data.splitMode as string,
-        splitDetails: data.weights
-          ? JSON.stringify(data.weights)
-          : data.amounts
-            ? JSON.stringify(data.amounts)
-            : null,
-        scheduleItemId: (data.scheduleItemId as number | undefined) ?? payment?.scheduleItemId ?? null,
-        partialSettlementId: payment?.partialSettlementId ?? null,
-        createdAt: payment?.createdAt ?? new Date().toISOString(),
+        payerId: body.payerId,
+        amount: body.amount,
+        description: body.description,
+        splitMemberIds: JSON.stringify(body.splitMemberIds),
+        splitMode: body.splitMode,
+        splitDetails:
+          body.splitMode === "ratio"
+            ? JSON.stringify(body.weights)
+            : body.splitMode === "amount"
+              ? JSON.stringify(body.amounts)
+              : null,
+        scheduleItemId: body.scheduleItemId ?? original?.scheduleItemId ?? null,
+        partialSettlementId: original?.partialSettlementId ?? null,
+        createdAt: original?.createdAt ?? new Date().toISOString(),
       };
       queryClientHook.setQueryData<Payment[]>(paymentsKey, (old = []) =>
-        isEdit ? old.map((p) => (p.id === payment!.id ? optimistic : p)) : [...old, optimistic],
+        original ? old.map((p) => (p.id === original.id ? optimistic : p)) : [...old, optimistic],
       );
       onOpenChange(false);
-      toast({ title: isEdit ? "支払いを更新しました" : "支払いを追加しました" });
+      toast({ title: original ? "支払いを更新しました" : "支払いを追加しました" });
       return { prev };
     },
     onError: (err: Error, _data, ctx) => {
@@ -176,10 +191,10 @@ function PaymentDialog({ open, onOpenChange, eventId, members, payment, prefill 
         variant: "destructive",
       });
     },
-    onSettled: () => {
+    onSettled: (_data, _err, { body }) => {
       queryClientHook.invalidateQueries({ queryKey: paymentsKey });
       queryClientHook.invalidateQueries({ queryKey: ["/api/events", eventId, "settlement"] });
-      if (prefill) {
+      if (body.scheduleItemId != null) {
         // 変換済みバッジ（paymentId リンク）を反映する
         queryClientHook.invalidateQueries({ queryKey: ["/api/events", eventId, "schedule"] });
       }
@@ -236,21 +251,22 @@ function PaymentDialog({ open, onOpenChange, eventId, members, payment, prefill 
       amount: amountNum,
       description: description.trim(),
       splitMemberIds: orderedSelected,
-      splitMode,
       // スケジュール項目からの変換時は双方向リンク用の ID を添える（新規追加時のみ）
       ...(!isEdit && prefill ? { scheduleItemId: prefill.scheduleItemId } : {}),
     };
+    let body: PaymentRequestBody;
     if (splitMode === "ratio") {
       const w: Record<string, number> = {};
       orderedSelected.forEach((id) => { w[String(id)] = Math.max(0, parseFloat(weights[id] ?? "0") || 0); });
-      mutation.mutate({ ...base, weights: w });
+      body = { ...base, splitMode: "ratio", weights: w };
     } else if (splitMode === "amount") {
       const a: Record<string, number> = {};
       orderedSelected.forEach((id) => { a[String(id)] = Math.round(parseFloat(amounts[id] ?? "0") || 0); });
-      mutation.mutate({ ...base, amounts: a });
+      body = { ...base, splitMode: "amount", amounts: a };
     } else {
-      mutation.mutate(base);
+      body = { ...base, splitMode: "equal" };
     }
+    mutation.mutate({ original: payment ?? null, body });
   };
 
   return (
