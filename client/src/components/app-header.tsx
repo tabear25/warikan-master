@@ -45,7 +45,7 @@ export function AppHeader({ backHref, title, actions, width = "lg" }: AppHeaderP
               </button>
             </Link>
           )}
-          <WaricanLogo className="h-7 w-7 shrink-0 text-primary" />
+          <WaricanLogo className="h-7 w-7 shrink-0 shadow-xs" />
           {title}
         </div>
         <div className="flex shrink-0 items-center gap-1">
