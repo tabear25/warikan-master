@@ -18,6 +18,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { MemberAvatar } from "@/components/member-avatar";
+import { FeatureIconTile } from "@/components/logo";
 import { ScheduleItemDialog } from "@/components/schedule-item-dialog";
 import { cn } from "@/lib/utils";
 import { formatYen } from "@/lib/currency";
@@ -33,7 +34,6 @@ import {
   timeRangeLabel,
 } from "@/lib/schedule";
 import {
-  CalendarDays,
   CalendarPlus,
   CheckCircle2,
   ChevronDown,
@@ -322,6 +322,7 @@ export function ScheduleTab({ eventId, event, members, onConvert, onShowPayments
   const queryClientHook = useQueryClient();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ScheduleItem | null>(null);
+  const [defaultDate, setDefaultDate] = useState<string | null>(null);
   const [itemToDelete, setItemToDelete] = useState<ScheduleItem | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
 
@@ -348,10 +349,20 @@ export function ScheduleTab({ eventId, event, members, onConvert, onShowPayments
 
   const items = scheduleQuery.data ?? [];
   const groups = useMemo(() => groupScheduleByDay(items), [items]);
+  const existingDates = useMemo(
+    () => groups.map((g) => g.dateKey).filter((k): k is string => k !== null),
+    [groups],
+  );
   const totalCost = useMemo(
     () => items.reduce((acc, item) => acc + (item.cost != null ? Math.round(item.cost) : 0), 0),
     [items],
   );
+
+  const openAddDialog = (dateKey: string | null = null) => {
+    setEditingItem(null);
+    setDefaultDate(dateKey);
+    setDialogOpen(true);
+  };
 
   const toggleExpanded = (id: number) => {
     setExpandedIds((prev) => {
@@ -368,7 +379,7 @@ export function ScheduleTab({ eventId, event, members, onConvert, onShowPayments
         <Button
           size="lg"
           className="mb-4 w-full"
-          onClick={() => { setEditingItem(null); setDialogOpen(true); }}
+          onClick={() => openAddDialog(null)}
           data-testid="button-add-schedule"
         >
           <PlusCircle className="h-4 w-4" />
@@ -402,9 +413,7 @@ export function ScheduleTab({ eventId, event, members, onConvert, onShowPayments
         <motion.div {...fadeUp} transition={{ ...SPRING, delay: 0.05 }}>
           <Card>
             <CardContent className="py-12 text-center">
-              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent text-muted-foreground">
-                <CalendarDays className="h-7 w-7" />
-              </div>
+              <FeatureIconTile icon="schedule" className="mx-auto mb-4 h-14 w-14" />
               <p className="mb-1 text-sm font-semibold text-foreground">まだ予定がありません</p>
               <p className="text-xs text-muted-foreground">
                 宿泊や移動の予定を追加して、旅のしおりを作りましょう
@@ -418,23 +427,36 @@ export function ScheduleTab({ eventId, event, members, onConvert, onShowPayments
             const dayNumber = group.dateKey ? dayNumberOf(group.dateKey, event.startDate, groupIndex) : 0;
             return (
               <section key={group.dateKey ?? "undated"} className="mb-4">
-                <div className="mb-2.5 flex items-baseline gap-2">
-                  {group.dateKey ? (
-                    <>
-                      {dayNumber > 0 && (
-                        <span className="font-display text-[11px] font-bold uppercase tracking-[0.25em] text-primary">
-                          Day {String(dayNumber).padStart(2, "0")}
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-baseline gap-2">
+                    {group.dateKey ? (
+                      <>
+                        {dayNumber > 0 && (
+                          <span className="font-display text-[11px] font-bold uppercase tracking-[0.25em] text-primary">
+                            Day {String(dayNumber).padStart(2, "0")}
+                          </span>
+                        )}
+                        <h3 className="text-sm font-bold text-foreground">{formatDateHeading(group.dateKey)}</h3>
+                      </>
+                    ) : (
+                      <>
+                        <span className="font-display text-[11px] font-bold uppercase tracking-[0.25em] text-muted-foreground">
+                          TBD
                         </span>
-                      )}
-                      <h3 className="text-sm font-bold text-foreground">{formatDateHeading(group.dateKey)}</h3>
-                    </>
-                  ) : (
-                    <>
-                      <span className="font-display text-[11px] font-bold uppercase tracking-[0.25em] text-muted-foreground">
-                        TBD
-                      </span>
-                      <h3 className="text-sm font-bold text-foreground">日付未定</h3>
-                    </>
+                        <h3 className="text-sm font-bold text-foreground">日付未定</h3>
+                      </>
+                    )}
+                  </div>
+                  {group.dateKey && (
+                    <button
+                      type="button"
+                      onClick={() => openAddDialog(group.dateKey)}
+                      className="inline-flex items-center gap-1 rounded-full border border-dashed border-primary/40 px-2.5 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/10"
+                      data-testid={`button-add-schedule-day-${group.dateKey}`}
+                    >
+                      <PlusCircle className="h-3 w-3" />
+                      追加
+                    </button>
                   )}
                 </div>
                 <div>
@@ -448,7 +470,7 @@ export function ScheduleTab({ eventId, event, members, onConvert, onShowPayments
                       index={index}
                       expanded={expandedIds.has(item.id)}
                       onToggle={() => toggleExpanded(item.id)}
-                      onEdit={() => { setEditingItem(item); setDialogOpen(true); }}
+                      onEdit={() => { setEditingItem(item); setDefaultDate(null); setDialogOpen(true); }}
                       onDelete={() => setItemToDelete(item)}
                       onConvert={() => onConvert(item)}
                       onShowPayments={onShowPayments}
@@ -463,10 +485,20 @@ export function ScheduleTab({ eventId, event, members, onConvert, onShowPayments
 
       <ScheduleItemDialog
         open={dialogOpen}
-        onOpenChange={(open) => { setDialogOpen(open); if (!open) setEditingItem(null); }}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) {
+            setEditingItem(null);
+            setDefaultDate(null);
+          }
+        }}
         eventId={eventId}
         members={members}
         item={editingItem}
+        tripStartDate={event.startDate}
+        tripEndDate={event.endDate}
+        existingDates={existingDates}
+        defaultDate={defaultDate}
       />
 
       <AlertDialog

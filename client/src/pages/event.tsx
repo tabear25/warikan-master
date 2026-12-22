@@ -28,18 +28,23 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Badge, badgeVariants } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { AppHeader } from "@/components/app-header";
+import { FeatureIconTile } from "@/components/logo";
 import { MemberAvatar } from "@/components/member-avatar";
 import { ScheduleTab } from "@/components/schedule-tab";
+import { TripDateRangeInput } from "@/components/trip-date-range-input";
 import { cn } from "@/lib/utils";
+import { hasMathOperator, parseAmountYen } from "@/lib/calc";
+import { getMyMemberId, setMyMemberId } from "@/lib/my-member";
+import { recordRecentEvent } from "@/lib/recent-events";
 import { EVENT_TYPE_ICON, EVENT_TYPE_LABEL, formatShortDate } from "@/lib/schedule";
 import {
   Plus, PlusCircle, Trash2, Users, Receipt, ArrowRight, CheckCircle2,
   Wallet, Pencil, Share2, Copy, Check, UserPlus, FileDown, Image as ImageIcon, ClipboardCopy,
   Scale, Coins, SplitSquareHorizontal, KeyRound, CalendarDays, RotateCcw, Landmark, Smartphone,
-  Banknote, ChevronDown, ListChecks,
+  Banknote, ChevronDown, ListChecks, Calculator, Search, UserCheck, X,
 } from "lucide-react";
-import type { Event, EventType, Member, Payment, PaymentInput, PayoutPreference, ScheduleItem, SplitMode } from "@shared/schema";
-import { EVENT_TYPES, MAX_SPLIT_WEIGHT, PAYOUT_PREFERENCES, PAYOUT_PREFERENCE_LABELS } from "@shared/schema";
+import type { Event, EventType, Member, Payment, PaymentInput, PayoutPreference, ScheduleItem, SplitMode, TransferCheck } from "@shared/schema";
+import { EVENT_TYPES, MAX_SPLIT_WEIGHT, PAYOUT_PREFERENCES, PAYOUT_PREFERENCE_LABELS, transferCheckKey } from "@shared/schema";
 import { computeShares, splitYen } from "@shared/split";
 import {
   calculateSettlement,
@@ -55,8 +60,10 @@ import {
   buildPartialSettlementText,
   buildSettlementCsv,
   buildSettlementText,
+  canNativeShare,
   copyToClipboard,
   downloadTextFile,
+  shareNative,
   triggerDownload,
   safeFileName,
   type PartialSettlementExport,
@@ -89,6 +96,7 @@ interface PaymentDialogProps {
   members: Member[];
   payment?: Payment | null; // 指定時は編集モード
   prefill?: PaymentPrefill | null; // スケジュールからの変換時に指定
+  defaultPayerId?: number | null; // 端末で「自分」に設定しているメンバー ID
 }
 
 // API に送る支払いの内容（スケジュールからの変換時だけ scheduleItemId が付く）。
@@ -100,7 +108,7 @@ interface PaymentMutationVars {
   body: PaymentRequestBody;
 }
 
-function PaymentDialog({ open, onOpenChange, eventId, members, payment, prefill }: PaymentDialogProps) {
+function PaymentDialog({ open, onOpenChange, eventId, members, payment, prefill, defaultPayerId }: PaymentDialogProps) {
   const { toast } = useToast();
   const queryClientHook = useQueryClient();
   const isEdit = !!payment;
@@ -129,7 +137,13 @@ function PaymentDialog({ open, onOpenChange, eventId, members, payment, prefill 
       setAmounts(Object.fromEntries(splitIds.map((id) => [id, mode === "amount" ? String(detail[String(id)] ?? "") : ""])));
     } else {
       const allIds = members.map((m) => m.id);
-      setPayerId(prefill?.payerId != null ? String(prefill.payerId) : "");
+      const fallbackPayer =
+        prefill?.payerId != null
+          ? String(prefill.payerId)
+          : defaultPayerId != null && allIds.includes(defaultPayerId)
+            ? String(defaultPayerId)
+            : "";
+      setPayerId(fallbackPayer);
       setAmount(prefill?.amount != null ? String(Math.round(prefill.amount)) : "");
       setDescription(prefill?.description ?? "");
       setSplitMode("equal");
@@ -137,7 +151,7 @@ function PaymentDialog({ open, onOpenChange, eventId, members, payment, prefill 
       setWeights(Object.fromEntries(allIds.map((id) => [id, "1"])));
       setAmounts(Object.fromEntries(allIds.map((id) => [id, ""])));
     }
-  }, [open, payment, prefill, members]);
+  }, [open, payment, prefill, members, defaultPayerId]);
 
   const paymentsKey = ["/api/events", eventId, "payments"];
 
@@ -205,7 +219,8 @@ function PaymentDialog({ open, onOpenChange, eventId, members, payment, prefill 
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const amountNum = Math.round(parseFloat(amount));
+  const amountNum = useMemo(() => parseAmountYen(amount), [amount]);
+  const isExpression = useMemo(() => hasMathOperator(amount), [amount]);
   const orderedSelected = members.map((m) => m.id).filter((id) => selectedIds.includes(id));
 
   // プレビュー：各参加者の負担額（整数円、合計＝金額）。
@@ -306,19 +321,62 @@ function PaymentDialog({ open, onOpenChange, eventId, members, payment, prefill 
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="amount" className="text-sm">金額（円）</Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="amount" className="text-sm">金額（円）</Label>
+              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                <Calculator className="h-3 w-3" />
+                計算式OK（例: 1200+800）
+              </span>
+            </div>
             <Input
               id="amount"
               data-testid="input-amount"
-              type="number"
-              min="1"
-              step="1"
-              inputMode="numeric"
-              placeholder="例：3500"
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="例：3500 や 1200+800"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               className="font-display text-base font-semibold tabular-nums"
             />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1" role="group" aria-label="計算記号を入力">
+                {[
+                  { label: "+", insert: "+" },
+                  { label: "−", insert: "-" },
+                  { label: "×", insert: "*" },
+                  { label: "÷", insert: "/" },
+                ].map(({ label, insert }) => (
+                  <button
+                    key={insert}
+                    type="button"
+                    onClick={() => setAmount((prev) => `${prev}${insert}`)}
+                    className="flex h-7 min-w-8 items-center justify-center rounded-lg border border-border bg-card px-2 font-display text-xs font-bold text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
+                    data-testid={`button-calc-op-${insert}`}
+                    aria-label={`${label} を入力`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {isExpression && (
+                Number.isFinite(amountNum) && amountNum > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setAmount(String(amountNum))}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1 font-display text-xs font-bold tabular-nums text-primary transition-colors hover:bg-primary/20"
+                    data-testid="button-calc-apply"
+                  >
+                    <span>= {formatYen(amountNum)}</span>
+                    <span className="text-[10px] font-semibold opacity-80">反映</span>
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-muted-foreground" data-testid="text-calc-invalid">
+                    計算式を入力中…
+                  </span>
+                )
+              )}
+            </div>
           </div>
 
           <div className="space-y-1.5">
@@ -526,16 +584,20 @@ function AddMemberDialog({ open, onOpenChange, eventId }: { open: boolean; onOpe
 }
 
 // ---------------------------------------------------------------------------
-// 受け取り方の希望ダイアログ
+// メンバー設定（自分として記憶 + 受け取り方の希望）ダイアログ
 // 保持するのは手段の種別だけで、口座番号や PayPay ID は保存しない。合言葉を
 // 知っている人は全員この値を読めるため、漏れて困るものを置かない方針。
 // ---------------------------------------------------------------------------
 function PayoutPreferenceDialog({
   member,
+  isMe,
+  onToggleMe,
   onOpenChange,
   onSelect,
 }: {
   member: Member | null;
+  isMe: boolean;
+  onToggleMe: () => void;
   onOpenChange: (open: boolean) => void;
   onSelect: (preference: PayoutPreference | null) => void;
 }) {
@@ -545,57 +607,94 @@ function PayoutPreferenceDialog({
     <ResponsiveDialog
       open={member !== null}
       onOpenChange={onOpenChange}
-      title={member ? `${member.name}の受け取り方` : "受け取り方"}
-      description="送る人が迷わないように希望を選んでおけます。口座番号やIDは保存されません"
+      title={member ? `${member.name}の設定` : "メンバー設定"}
+      description="この端末の「自分」登録と、受け取り方の希望を設定できます。口座番号やIDは保存されません"
     >
-      <div className="space-y-2 pt-1">
-        {PAYOUT_PREFERENCES.map((preference) => {
-          const Icon = PAYOUT_PREFERENCE_ICON[preference];
-          const selected = current === preference;
-          return (
+      <div className="space-y-4 pt-1">
+        {/* 端末ローカルの「自分」設定 */}
+        {member && (
+          <div className="space-y-1.5">
             <button
-              key={preference}
               type="button"
-              onClick={() => onSelect(preference)}
+              onClick={onToggleMe}
               className={cn(
                 "flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors duration-200",
-                selected ? "border-primary bg-primary/10" : "border-border hover:bg-accent/50",
+                isMe ? "border-primary bg-primary/10" : "border-border hover:bg-accent/50",
               )}
-              data-testid={`button-payout-${preference}`}
+              data-testid="button-toggle-my-member"
             >
               <span
                 className={cn(
                   "flex h-9 w-9 shrink-0 items-center justify-center rounded-full",
-                  selected ? "bg-primary/15 text-primary" : "bg-accent text-muted-foreground",
+                  isMe ? "bg-primary text-primary-foreground" : "bg-accent text-muted-foreground",
                 )}
               >
-                <Icon className="h-4 w-4" />
+                <UserCheck className="h-4 w-4" />
               </span>
-              <span className="text-sm font-semibold text-foreground">
-                {PAYOUT_PREFERENCE_LABELS[preference]}
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-foreground">
+                  {isMe ? "この端末の「自分」として設定中" : `${member.name}を「自分」に設定する`}
+                </span>
+                <span className="block text-[11px] text-muted-foreground">
+                  支払い追加の初期選択と、精算画面の自分ハイライトに使います
+                </span>
               </span>
-              {selected && <Check className="ml-auto h-4 w-4 shrink-0 text-primary" />}
+              {isMe && <Check className="ml-auto h-4 w-4 shrink-0 text-primary" />}
             </button>
-          );
-        })}
-        {current && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full"
-            onClick={() => onSelect(null)}
-            data-testid="button-payout-clear"
-          >
-            未設定に戻す
-          </Button>
+          </div>
         )}
+
+        {/* 受け取り方の希望 */}
+        <div className="space-y-2 border-t border-border/60 pt-3">
+          <p className="text-xs font-semibold text-muted-foreground">受け取り方の希望</p>
+          {PAYOUT_PREFERENCES.map((preference) => {
+            const Icon = PAYOUT_PREFERENCE_ICON[preference];
+            const selected = current === preference;
+            return (
+              <button
+                key={preference}
+                type="button"
+                onClick={() => onSelect(preference)}
+                className={cn(
+                  "flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors duration-200",
+                  selected ? "border-primary bg-primary/10" : "border-border hover:bg-accent/50",
+                )}
+                data-testid={`button-payout-${preference}`}
+              >
+                <span
+                  className={cn(
+                    "flex h-9 w-9 shrink-0 items-center justify-center rounded-full",
+                    selected ? "bg-primary/15 text-primary" : "bg-accent text-muted-foreground",
+                  )}
+                >
+                  <Icon className="h-4 w-4" />
+                </span>
+                <span className="text-sm font-semibold text-foreground">
+                  {PAYOUT_PREFERENCE_LABELS[preference]}
+                </span>
+                {selected && <Check className="ml-auto h-4 w-4 shrink-0 text-primary" />}
+              </button>
+            );
+          })}
+          {current && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="w-full"
+              onClick={() => onSelect(null)}
+              data-testid="button-payout-clear"
+            >
+              受け取り方を未設定に戻す
+            </Button>
+          )}
+        </div>
       </div>
     </ResponsiveDialog>
   );
 }
 
 // ---------------------------------------------------------------------------
-// 共有ダイアログ（リンク + QR コード）
+// 共有ダイアログ（ネイティブ共有 + リンク + QR コード）
 // ---------------------------------------------------------------------------
 function ShareDialog({ open, onOpenChange, event }: { open: boolean; onOpenChange: (v: boolean) => void; event: Event }) {
   const { toast } = useToast();
@@ -603,6 +702,7 @@ function ShareDialog({ open, onOpenChange, event }: { open: boolean; onOpenChang
   const [copied, setCopied] = useState(false);
 
   const shareUrl = `${window.location.origin}${window.location.pathname}#/event/${event.id}`;
+  const nativeShareAvailable = canNativeShare();
 
   useEffect(() => {
     if (!open) return;
@@ -616,6 +716,17 @@ function ShareDialog({ open, onOpenChange, event }: { open: boolean; onOpenChang
     const ok = await copyToClipboard(shareUrl);
     setCopied(ok);
     toast({ title: ok ? "リンクをコピーしました" : "コピーに失敗しました", variant: ok ? undefined : "destructive" });
+  };
+
+  const handleNativeShare = async () => {
+    const result = await shareNative({
+      title: `${event.name} — 割り勘マスター`,
+      text: `「${event.name}」の割り勘ページです（合言葉: ${event.keyword}）`,
+      url: shareUrl,
+    });
+    if (result === "failed") {
+      await handleCopy();
+    }
   };
 
   return (
@@ -633,6 +744,18 @@ function ShareDialog({ open, onOpenChange, event }: { open: boolean; onOpenChang
                 <img src={qr} alt="QRコード" className="rounded-lg" width={172} height={172} />
               </div>
             </div>
+          )}
+          {nativeShareAvailable && (
+            <Button
+              type="button"
+              size="lg"
+              className="w-full"
+              onClick={handleNativeShare}
+              data-testid="button-native-share-event"
+            >
+              <Share2 className="h-4 w-4" />
+              LINE・アプリで招待を送る
+            </Button>
           )}
           <div className="space-y-1.5">
             <Label className="text-sm">共有リンク</Label>
@@ -743,29 +866,19 @@ function EventSettingsDialog({ open, onOpenChange, event }: { open: boolean; onO
           </div>
 
           {type === "trip" && (
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="settings-trip-start" className="text-sm">開始日（任意）</Label>
-                <Input
-                  id="settings-trip-start"
-                  data-testid="input-settings-trip-start"
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="settings-trip-end" className="text-sm">終了日（任意）</Label>
-                <Input
-                  id="settings-trip-end"
-                  data-testid="input-settings-trip-end"
-                  type="date"
-                  value={endDate}
-                  min={startDate || undefined}
-                  onChange={(e) => setEndDate(e.target.value)}
-                />
-              </div>
-            </div>
+            <TripDateRangeInput
+              startDate={startDate}
+              endDate={endDate}
+              onChange={({ startDate: nextStart, endDate: nextEnd }) => {
+                setStartDate(nextStart);
+                setEndDate(nextEnd);
+              }}
+              disabled={mutation.isPending}
+              startInputId="settings-trip-start"
+              endInputId="settings-trip-end"
+              startTestId="input-settings-trip-start"
+              endTestId="input-settings-trip-end"
+            />
           )}
 
           <Button
@@ -1088,19 +1201,37 @@ function buildBreakdownByName(memberList: Member[], payments: Payment[]): Map<st
   );
 }
 
-// 送金リストの行。タップすると、送る人の収支（立替合計 − 負担合計）と支払いごとの
+// 送金リストの行。左端のチェックボタンで「送金済み」を全員と共有でき、
+// 行全体をタップすると送る人の収支（立替合計 − 負担合計）と支払いごとの
 // 内訳を開く（アコーディオンと同じく同時に1つだけ）。残りの精算と、先に精算した
 // 区切りの両方で使う。
+interface ToggleTransferCheckArgs {
+  scopeKey: string;
+  from: string;
+  to: string;
+  amount: number;
+  checked: boolean;
+}
+
 function TransferList({
   transfers,
   memberList,
   payments,
+  scopeKey,
+  checkedKeys,
+  onToggleCheck,
+  myMemberName,
   testIdPrefix = "",
 }: {
   transfers: Transfer[];
   memberList: Member[];
   /** この送金リストの元になった支払い（内訳の計算に使う） */
   payments: Payment[];
+  /** "remaining" または "partial:<id>" */
+  scopeKey: string;
+  checkedKeys: Set<string>;
+  onToggleCheck: (args: ToggleTransferCheckArgs) => void;
+  myMemberName?: string | null;
   /** 複数のリストを並べたときに testid / id が衝突しないようにする接頭辞 */
   testIdPrefix?: string;
 }) {
@@ -1110,50 +1241,148 @@ function TransferList({
   const [openTransfer, setOpenTransfer] = useState<number | null>(null);
   const breakdownByName = useMemo(() => buildBreakdownByName(memberList, payments), [memberList, payments]);
 
+  const checkedCount = transfers.filter((t) =>
+    checkedKeys.has(transferCheckKey(scopeKey, t.from, t.to, t.amount)),
+  ).length;
+
   return (
     <>
+      {transfers.length > 0 && checkedCount > 0 && (
+        <div
+          className="mb-1 flex items-center justify-between text-[11px]"
+          data-testid={`${testIdPrefix}transfer-progress`}
+        >
+          <span
+            className={cn(
+              "inline-flex items-center gap-1 font-semibold",
+              checkedCount === transfers.length ? "text-positive" : "text-muted-foreground",
+            )}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {checkedCount === transfers.length
+              ? "すべて送金済み"
+              : `${checkedCount} / ${transfers.length} 件 送金済み`}
+          </span>
+        </div>
+      )}
       {transfers.map((t, i) => {
         const preference = payoutPreferenceByName.get(t.to) ?? null;
         const detail = breakdownByName.get(t.from) ?? null;
         const balance = detail ? detail.paidTotal - detail.shareTotal : 0;
         const isOpen = openTransfer === i;
         const detailId = `${testIdPrefix}transfer-detail-${i}`;
+        const key = transferCheckKey(scopeKey, t.from, t.to, t.amount);
+        const isChecked = checkedKeys.has(key);
+        const involvesMe = !!myMemberName && (t.from === myMemberName || t.to === myMemberName);
+
         return (
-          <div key={i} className="overflow-hidden rounded-xl bg-accent/50" data-testid={`${testIdPrefix}transfer-${i}`}>
-            <button
-              type="button"
-              onClick={() => setOpenTransfer(isOpen ? null : i)}
-              aria-expanded={isOpen}
-              aria-controls={detailId}
-              className="w-full p-2.5 text-left transition-colors duration-200 hover:bg-accent/80"
-              data-testid={`${testIdPrefix}button-transfer-${i}`}
-            >
-              <div className="flex items-center gap-2">
-                <MemberAvatar name={t.from} className="h-7 w-7 text-[10px]" />
-                <span className="min-w-0 truncate text-sm font-medium text-foreground">{t.from}</span>
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </span>
-                <MemberAvatar name={t.to} className="h-7 w-7 text-[10px]" />
-                <span className="min-w-0 truncate text-sm font-medium text-foreground">{t.to}</span>
-                <span className="money ml-auto shrink-0 text-sm font-bold tabular-nums text-positive">{formatYen(t.amount)}</span>
-                <ChevronDown
-                  className={cn(
-                    "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-200",
-                    isOpen && "rotate-180",
-                  )}
-                  aria-hidden
-                />
-              </div>
-              {preference && (
-                <p
-                  className="mt-1.5 pl-9 text-[11px] text-muted-foreground"
-                  data-testid={`${testIdPrefix}transfer-payout-${i}`}
-                >
-                  受け取り方: {PAYOUT_PREFERENCE_LABELS[preference]}
-                </p>
-              )}
-            </button>
+          <div
+            key={i}
+            className={cn(
+              "overflow-hidden rounded-xl transition-colors duration-200",
+              isChecked
+                ? "border border-positive/25 bg-positive/[0.06]"
+                : involvesMe
+                  ? "border border-primary/30 bg-primary/[0.06]"
+                  : "bg-accent/50",
+            )}
+            data-testid={`${testIdPrefix}transfer-${i}`}
+          >
+            <div className="flex items-start gap-1 p-1.5">
+              {/* 送金済みチェックボタン（行タップの内訳展開とは独立） */}
+              <button
+                type="button"
+                onClick={() =>
+                  onToggleCheck({
+                    scopeKey,
+                    from: t.from,
+                    to: t.to,
+                    amount: Math.round(t.amount),
+                    checked: !isChecked,
+                  })
+                }
+                aria-pressed={isChecked}
+                aria-label={`${t.from}から${t.to}への${formatYen(t.amount)}を${isChecked ? "未送金に戻す" : "送金済みにする"}`}
+                className={cn(
+                  "mt-1.5 ml-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-all duration-150",
+                  isChecked
+                    ? "border-positive bg-positive text-positive-foreground shadow-xs"
+                    : "border-border bg-card text-transparent hover:border-primary/60",
+                )}
+                data-testid={`${testIdPrefix}button-check-transfer-${i}`}
+              >
+                <Check className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOpenTransfer(isOpen ? null : i)}
+                aria-expanded={isOpen}
+                aria-controls={detailId}
+                className="min-w-0 flex-1 rounded-lg p-1 text-left transition-colors duration-200 hover:bg-accent/60"
+                data-testid={`${testIdPrefix}button-transfer-${i}`}
+              >
+                <div className="flex items-center gap-1.5">
+                  <MemberAvatar name={t.from} className={cn("h-7 w-7 text-[10px]", isChecked && "opacity-60")} />
+                  <span
+                    className={cn(
+                      "min-w-0 truncate text-sm font-medium",
+                      isChecked ? "text-muted-foreground line-through" : "text-foreground",
+                    )}
+                  >
+                    {t.from}
+                  </span>
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                    <ArrowRight className="h-3 w-3" />
+                  </span>
+                  <MemberAvatar name={t.to} className={cn("h-7 w-7 text-[10px]", isChecked && "opacity-60")} />
+                  <span
+                    className={cn(
+                      "min-w-0 truncate text-sm font-medium",
+                      isChecked ? "text-muted-foreground line-through" : "text-foreground",
+                    )}
+                  >
+                    {t.to}
+                  </span>
+                  <span
+                    className={cn(
+                      "money ml-auto shrink-0 text-sm font-bold tabular-nums",
+                      isChecked ? "text-muted-foreground line-through" : "text-positive",
+                    )}
+                  >
+                    {formatYen(t.amount)}
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-200",
+                      isOpen && "rotate-180",
+                    )}
+                    aria-hidden
+                  />
+                </div>
+                {(preference || isChecked) && (
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-8 text-[11px]">
+                    {isChecked && (
+                      <span
+                        className="inline-flex items-center gap-0.5 font-semibold text-positive"
+                        data-testid={`${testIdPrefix}transfer-checked-badge-${i}`}
+                      >
+                        <CheckCircle2 className="h-3 w-3" />
+                        送金済み
+                      </span>
+                    )}
+                    {preference && (
+                      <span
+                        className="text-muted-foreground"
+                        data-testid={`${testIdPrefix}transfer-payout-${i}`}
+                      >
+                        受け取り方: {PAYOUT_PREFERENCE_LABELS[preference]}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </button>
+            </div>
 
             <AnimatePresence initial={false}>
               {isOpen && detail && (
@@ -1251,6 +1480,9 @@ function PartialSettlementHistory({
   partials,
   memberList,
   paymentsById,
+  checkedKeys,
+  onToggleCheck,
+  myMemberName,
   canUndo,
   undoPending,
   onCopy,
@@ -1259,6 +1491,9 @@ function PartialSettlementHistory({
   partials: PartialSettlementSummary[];
   memberList: Member[];
   paymentsById: Map<number, Payment>;
+  checkedKeys: Set<string>;
+  onToggleCheck: (args: ToggleTransferCheckArgs) => void;
+  myMemberName?: string | null;
   canUndo: boolean;
   undoPending: boolean;
   onCopy: (partial: PartialSettlementSummary) => void;
@@ -1301,6 +1536,10 @@ function PartialSettlementHistory({
                       transfers={partial.transfers}
                       memberList={memberList}
                       payments={included}
+                      scopeKey={`partial:${partial.id}`}
+                      checkedKeys={checkedKeys}
+                      onToggleCheck={onToggleCheck}
+                      myMemberName={myMemberName}
                       testIdPrefix={`partial-${partial.id}-`}
                     />
                   </div>
@@ -1341,14 +1580,18 @@ interface SettlementSectionProps {
   isLoading: boolean;
   event: Event | undefined;
   memberList: Member[];
+  myMember: Member | null;
   payments: Payment[];
   paymentCount: number;
   totalSpent: number;
   perPersonAvg: number;
   maxAbsBalance: number;
   settlement: SettlementData | undefined;
+  checkedKeys: Set<string>;
+  onToggleTransferCheck: (args: ToggleTransferCheckArgs) => void;
   settlementRef: React.RefObject<HTMLDivElement>;
   exportingImage: boolean;
+  onShareSummary: () => void;
   onCopySummary: () => void;
   onDownloadCsv: () => void;
   onDownloadImage: () => void;
@@ -1366,14 +1609,18 @@ function SettlementSection({
   isLoading,
   event,
   memberList,
+  myMember,
   payments,
   paymentCount,
   totalSpent,
   perPersonAvg,
   maxAbsBalance,
   settlement,
+  checkedKeys,
+  onToggleTransferCheck,
   settlementRef,
   exportingImage,
+  onShareSummary,
   onCopySummary,
   onDownloadCsv,
   onDownloadImage,
@@ -1407,6 +1654,17 @@ function SettlementSection({
     };
   }, [payments, partials]);
 
+  const myBalance = myMember && settlement ? Math.round(settlement.balances[myMember.id] ?? 0) : null;
+  const myOutgoing = useMemo(
+    () => (myMember && settlement ? settlement.transfers.filter((t) => t.from === myMember.name) : []),
+    [myMember, settlement],
+  );
+  const myIncoming = useMemo(
+    () => (myMember && settlement ? settlement.transfers.filter((t) => t.to === myMember.name) : []),
+    [myMember, settlement],
+  );
+  const nativeShareAvailable = canNativeShare();
+
   if (isLoading) {
     return (
       <div className="space-y-3">
@@ -1424,9 +1682,7 @@ function SettlementSection({
       <motion.div {...fadeUp} transition={SPRING} className="space-y-4">
         <Card>
           <CardContent className="py-12 text-center">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent text-muted-foreground">
-              <Wallet className="h-7 w-7" />
-            </div>
+            <FeatureIconTile icon="payments" className="mx-auto mb-4 h-14 w-14" />
             <p className="mb-1 text-sm font-semibold text-foreground">支払いを追加してください</p>
             <p className="text-xs text-muted-foreground">支払いを記録すると精算結果が表示されます</p>
           </CardContent>
@@ -1479,6 +1735,45 @@ function SettlementSection({
             </CardContent>
           </Card>
         </motion.div>
+
+        {/* 「自分」設定時のパーソナル精算ハイライト（画像出力からは除外） */}
+        {myMember && myBalance !== null && remainingPayments.length > 0 && (
+          <motion.div {...fadeUp} transition={{ ...SPRING, delay: 0.03 }} data-export-exclude="true">
+            <Card className="border-primary/25 bg-primary/[0.04]" data-testid="card-my-settlement">
+              <CardContent className="space-y-2 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-foreground">
+                    <MemberAvatar name={myMember.name} className="h-6 w-6 text-[10px]" />
+                    <span>{myMember.name}（あなた）の精算</span>
+                  </span>
+                  <span
+                    className={cn(
+                      "money text-sm font-bold tabular-nums",
+                      myBalance > 0 ? "text-positive" : myBalance < 0 ? "text-negative" : "text-muted-foreground",
+                    )}
+                  >
+                    {formatSignedYen(myBalance)}
+                  </span>
+                </div>
+                {myOutgoing.length > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    支払い：
+                    {myOutgoing.map((t) => `${t.to}さんへ ${formatYen(t.amount)}`).join(" ／ ")}
+                  </p>
+                )}
+                {myIncoming.length > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    受け取り：
+                    {myIncoming.map((t) => `${t.from}さんから ${formatYen(t.amount)}`).join(" ／ ")}
+                  </p>
+                )}
+                {myOutgoing.length === 0 && myIncoming.length === 0 && (
+                  <p className="text-xs text-muted-foreground">あなたの送金・受け取りはありません</p>
+                )}
+              </CardContent>
+            </Card>
+          </motion.div>
+        )}
 
         {remainingPayments.length === 0 ? (
           // 支払いがすべて先に精算済み（例: 旅行前にホテル代と飛行機代だけ精算した直後）。
@@ -1543,11 +1838,21 @@ function SettlementSection({
                 <Card>
                   <CardHeader className="pb-2 pt-4">
                     <CardTitle className="text-sm font-bold">{hasPartials ? "残りの送金リスト" : "送金リスト"}</CardTitle>
-                    <CardDescription className="text-xs">最小の回数で精算できます</CardDescription>
+                    <CardDescription className="text-xs">
+                      最小の回数で精算できます · 左の丸をタップで送金済みチェック
+                    </CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-2 pb-4">
                     {settlement && (
-                      <TransferList transfers={settlement.transfers} memberList={memberList} payments={remainingPayments} />
+                      <TransferList
+                        transfers={settlement.transfers}
+                        memberList={memberList}
+                        payments={remainingPayments}
+                        scopeKey="remaining"
+                        checkedKeys={checkedKeys}
+                        onToggleCheck={onToggleTransferCheck}
+                        myMemberName={myMember?.name ?? null}
+                      />
                     )}
                     {/* 送金リストを見て「どう払えば？」となる場面なので、未設定のときだけ入口を案内する */}
                     {settlement && settlement.transfers.length > 0 &&
@@ -1572,6 +1877,9 @@ function SettlementSection({
             partials={partials}
             memberList={memberList}
             paymentsById={paymentsById}
+            checkedKeys={checkedKeys}
+            onToggleCheck={onToggleTransferCheck}
+            myMemberName={myMember?.name ?? null}
             canUndo={!event?.isSettled}
             undoPending={undoPartialPending}
             onCopy={onCopyPartial}
@@ -1581,16 +1889,29 @@ function SettlementSection({
       </div>
 
       {/* Export actions */}
-      <div className="grid grid-cols-3 gap-2">
-        <Button variant="outline" size="sm" onClick={onCopySummary} data-testid="button-copy-summary">
-          <ClipboardCopy className="h-4 w-4" /> コピー
-        </Button>
-        <Button variant="outline" size="sm" onClick={onDownloadCsv} data-testid="button-download-csv">
-          <FileDown className="h-4 w-4" /> CSV
-        </Button>
-        <Button variant="outline" size="sm" onClick={onDownloadImage} disabled={exportingImage} data-testid="button-download-image">
-          <ImageIcon className="h-4 w-4" /> {exportingImage ? "..." : "画像"}
-        </Button>
+      <div className="space-y-2">
+        {nativeShareAvailable && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-full"
+            onClick={onShareSummary}
+            data-testid="button-native-share-summary"
+          >
+            <Share2 className="h-4 w-4" /> LINE・アプリで精算結果を送る
+          </Button>
+        )}
+        <div className="grid grid-cols-3 gap-2">
+          <Button variant="outline" size="sm" onClick={onCopySummary} data-testid="button-copy-summary">
+            <ClipboardCopy className="h-4 w-4" /> コピー
+          </Button>
+          <Button variant="outline" size="sm" onClick={onDownloadCsv} data-testid="button-download-csv">
+            <FileDown className="h-4 w-4" /> CSV
+          </Button>
+          <Button variant="outline" size="sm" onClick={onDownloadImage} disabled={exportingImage} data-testid="button-download-image">
+            <ImageIcon className="h-4 w-4" /> {exportingImage ? "..." : "画像"}
+          </Button>
+        </div>
       </div>
 
       {/* 一部だけ先に精算（例: 旅行の数か月前に、ホテル代と飛行機代だけ）。
@@ -1677,8 +1998,21 @@ export default function EventPage() {
   const [payoutTarget, setPayoutTarget] = useState<Member | null>(null);
   const [keywordCopied, setKeywordCopied] = useState(false);
   const [exportingImage, setExportingImage] = useState(false);
+  const [myMemberId, setMyMemberIdState] = useState<number | null>(() =>
+    !isNaN(eventId) && eventId > 0 ? getMyMemberId(eventId) : null,
+  );
+  const [paymentSearch, setPaymentSearch] = useState("");
+  const [payerFilterId, setPayerFilterId] = useState<number | null>(null);
+  const [onlyUnsettled, setOnlyUnsettled] = useState(false);
   const settlementRef = useRef<HTMLDivElement>(null);
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
+
+  useEffect(() => {
+    setMyMemberIdState(!isNaN(eventId) && eventId > 0 ? getMyMemberId(eventId) : null);
+    setPaymentSearch("");
+    setPayerFilterId(null);
+    setOnlyUnsettled(false);
+  }, [eventId]);
 
   const eventQuery = useQuery<Event>({
     queryKey: ["/api/events", eventId],
@@ -1706,6 +2040,13 @@ export default function EventPage() {
   const settlementQuery = useQuery<SettlementData>({
     queryKey: ["/api/events", eventId, "settlement"],
     queryFn: async () => (await apiRequest("GET", `/api/events/${eventId}/settlement`)).json(),
+    enabled: !isNaN(eventId) && eventId > 0,
+    refetchOnWindowFocus: "always",
+  });
+
+  const transferChecksQuery = useQuery<TransferCheck[]>({
+    queryKey: ["/api/events", eventId, "transfer-checks"],
+    queryFn: async () => (await apiRequest("GET", `/api/events/${eventId}/transfer-checks`)).json(),
     enabled: !isNaN(eventId) && eventId > 0,
     refetchOnWindowFocus: "always",
   });
@@ -1767,6 +2108,7 @@ export default function EventPage() {
   const refreshAfterPartialChange = () => {
     queryClientHook.invalidateQueries({ queryKey: ["/api/events", eventId, "payments"] });
     queryClientHook.invalidateQueries({ queryKey: ["/api/events", eventId, "settlement"] });
+    queryClientHook.invalidateQueries({ queryKey: ["/api/events", eventId, "transfer-checks"] });
   };
 
   const partialSettleMutation = useMutation({
@@ -1825,14 +2167,85 @@ export default function EventPage() {
     },
   });
 
+  // 楽観更新：送金済みチェックを即座に反映し、失敗時のみ巻き戻す
+  const toggleTransferCheckMutation = useMutation({
+    mutationFn: async (args: ToggleTransferCheckArgs): Promise<TransferCheck[]> =>
+      (await apiRequest("PUT", `/api/events/${eventId}/transfer-checks`, args)).json(),
+    onMutate: async (args) => {
+      const key = ["/api/events", eventId, "transfer-checks"];
+      await queryClientHook.cancelQueries({ queryKey: key });
+      const prev = queryClientHook.getQueryData<TransferCheck[]>(key);
+      const targetKey = transferCheckKey(args.scopeKey, args.from, args.to, args.amount);
+      queryClientHook.setQueryData<TransferCheck[]>(key, (old = []) => {
+        const filtered = old.filter(
+          (row) => transferCheckKey(row.scopeKey, row.fromName, row.toName, row.amount) !== targetKey,
+        );
+        if (!args.checked) return filtered;
+        return [
+          ...filtered,
+          {
+            id: -Date.now(),
+            eventId,
+            scopeKey: args.scopeKey,
+            fromName: args.from,
+            toName: args.to,
+            amount: args.amount,
+            checkedAt: new Date().toISOString(),
+          },
+        ];
+      });
+      return { prev };
+    },
+    onError: (err: Error, _vars, ctx) => {
+      if (ctx?.prev) queryClientHook.setQueryData(["/api/events", eventId, "transfer-checks"], ctx.prev);
+      toast({
+        title: "送金チェックを更新できませんでした",
+        description: err.message.replace(/^\d+: /, ""),
+        variant: "destructive",
+      });
+    },
+    onSettled: () => {
+      queryClientHook.invalidateQueries({ queryKey: ["/api/events", eventId, "transfer-checks"] });
+    },
+  });
+
   const event = eventQuery.data;
   const memberList = membersQuery.data ?? [];
   const paymentList = paymentsQuery.data ?? [];
   const settlement = settlementQuery.data;
+  const checkedKeys = useMemo(
+    () =>
+      new Set(
+        (transferChecksQuery.data ?? []).map((row) =>
+          transferCheckKey(row.scopeKey, row.fromName, row.toName, row.amount),
+        ),
+      ),
+    [transferChecksQuery.data],
+  );
 
-  // 受け取り方は名前をタップしないと気づけないので、まだ誰も設定していない間だけ
-  // メンバーバーの下に案内を出す（誰かが設定したら自然に消える）。
-  const showPayoutHint = memberList.length > 0 && memberList.every((m) => !m.payoutPreference);
+  // 開いたイベントを端末の履歴に記録・更新する（ホーム画面からのワンタップ復帰用）
+  useEffect(() => {
+    if (event) {
+      recordRecentEvent(event);
+    }
+  }, [event]);
+
+  const myMember = useMemo(
+    () => (myMemberId != null ? memberList.find((m) => m.id === myMemberId) ?? null : null),
+    [memberList, myMemberId],
+  );
+
+  const handleToggleMyMember = (member: Member) => {
+    const nextId = myMemberId === member.id ? null : member.id;
+    setMyMemberId(eventId, nextId);
+    setMyMemberIdState(nextId);
+    toast({
+      title: nextId ? `「${member.name}」を自分に設定しました` : "「自分」の設定を解除しました",
+    });
+  };
+
+  // 受け取り方や「自分」設定は名前をタップしないと気づけないので、まだ未設定の間だけ案内を出す。
+  const showPayoutHint = memberList.length > 0 && memberList.every((m) => !m.payoutPreference) && myMember === null;
 
   const isTrip = event?.type === "trip";
   const eventTypeKey: EventType =
@@ -1879,6 +2292,34 @@ export default function EventPage() {
     [paymentList],
   );
 
+  const isPaymentFilterActive =
+    paymentSearch.trim().length > 0 || payerFilterId !== null || onlyUnsettled;
+
+  const filteredPayments = useMemo(() => {
+    const query = paymentSearch.trim().toLowerCase();
+    return sortedPayments.filter((p) => {
+      if (payerFilterId !== null && p.payerId !== payerFilterId) return false;
+      if (onlyUnsettled && p.partialSettlementId != null) return false;
+      if (query) {
+        const payerName = memberList.find((m) => m.id === p.payerId)?.name ?? "";
+        const haystack = `${p.description} ${payerName}`.toLowerCase();
+        if (!haystack.includes(query)) return false;
+      }
+      return true;
+    });
+  }, [sortedPayments, paymentSearch, payerFilterId, onlyUnsettled, memberList]);
+
+  const filteredTotal = useMemo(
+    () => filteredPayments.reduce((acc, p) => acc + Math.round(p.amount), 0),
+    [filteredPayments],
+  );
+
+  const clearPaymentFilters = () => {
+    setPaymentSearch("");
+    setPayerFilterId(null);
+    setOnlyUnsettled(false);
+  };
+
   const handleCopyKeyword = async () => {
     if (!event) return;
     const ok = await copyToClipboard(event.keyword);
@@ -1920,6 +2361,18 @@ export default function EventPage() {
     if (!exportData) return;
     const ok = await copyToClipboard(buildSettlementText(exportData));
     toast({ title: ok ? "精算結果をコピーしました" : "コピーに失敗しました", variant: ok ? undefined : "destructive" });
+  };
+
+  const handleShareSummary = async () => {
+    if (!exportData || !event) return;
+    const text = buildSettlementText(exportData);
+    const result = await shareNative({
+      title: `【${event.name}】精算結果`,
+      text,
+    });
+    if (result === "failed") {
+      await handleCopySummary();
+    }
   };
 
   // 先に精算した分だけを、グループに「この分を送ってください」と貼る用にコピーする。
@@ -2042,6 +2495,7 @@ export default function EventPage() {
               {memberList.map((m) => {
                 const preference = (m.payoutPreference ?? null) as PayoutPreference | null;
                 const PreferenceIcon = preference ? PAYOUT_PREFERENCE_ICON[preference] : null;
+                const isMe = myMember?.id === m.id;
                 // 楽観追加中のメンバーは負の仮 ID を持つ（AddMemberDialog の onMutate）。
                 // サーバにまだ存在しないので、押しても必ず 404 になる。保存が済むまで無効化する。
                 const isSaving = m.id < 0;
@@ -2054,6 +2508,7 @@ export default function EventPage() {
                     className={cn(
                       badgeVariants({ variant: "secondary" }),
                       "gap-1.5 py-0.5 pl-1 pr-2.5",
+                      isMe && "border-primary/40 bg-primary/10 text-primary ring-1 ring-primary/20",
                       isSaving && "opacity-60",
                     )}
                     data-testid={`badge-member-${m.id}`}
@@ -2061,12 +2516,20 @@ export default function EventPage() {
                       isSaving
                         ? `${m.name}を保存中`
                         : preference
-                          ? `${m.name}の受け取り方（${PAYOUT_PREFERENCE_LABELS[preference]}）を変更`
-                          : `${m.name}の受け取り方を設定`
+                          ? `${m.name}の設定（受け取り方: ${PAYOUT_PREFERENCE_LABELS[preference]}）を変更`
+                          : `${m.name}の設定を開く`
                     }
                   >
                     <MemberAvatar name={m.name} className="h-5 w-5 text-[9px]" />
                     {m.name}
+                    {isMe && (
+                      <span
+                        className="rounded-full bg-primary px-1.5 py-0 text-[9px] font-bold text-primary-foreground"
+                        data-testid={`badge-my-member-${m.id}`}
+                      >
+                        自分
+                      </span>
+                    )}
                     {/* 未設定のときも薄い財布アイコンを出し、「押せる」ことを見た目で示す */}
                     {PreferenceIcon ? (
                       <PreferenceIcon className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
@@ -2093,7 +2556,7 @@ export default function EventPage() {
               >
                 <Wallet className="mt-0.5 h-3 w-3 shrink-0 text-primary" aria-hidden />
                 <span>
-                  メンバー名をタップすると、受け取り方（銀行振込・PayPayなど）の希望を登録できます
+                  メンバー名をタップすると「自分」登録や受け取り方（銀行振込・PayPayなど）を設定できます
                 </span>
               </p>
             )}
@@ -2144,14 +2607,116 @@ export default function EventPage() {
               </motion.div>
             )}
 
+            {/* 支払い検索・絞り込みバー（2件以上のとき表示） */}
+            {paymentList.length >= 2 && (
+              <div className="mb-3 space-y-2" data-testid="payment-filter-bar">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    type="search"
+                    value={paymentSearch}
+                    onChange={(e) => setPaymentSearch(e.target.value)}
+                    placeholder="内容や支払った人で検索..."
+                    className="h-9 rounded-full bg-card pl-8 pr-8 text-xs"
+                    data-testid="input-payment-search"
+                    aria-label="支払いを検索"
+                  />
+                  {paymentSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentSearch("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground hover:text-foreground"
+                      aria-label="検索をクリア"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPayerFilterId(null)}
+                    className={cn(
+                      "rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors",
+                      payerFilterId === null
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground",
+                    )}
+                    data-testid="filter-payer-all"
+                  >
+                    全員
+                  </button>
+                  {memberList.map((m) => {
+                    const active = payerFilterId === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setPayerFilterId(active ? null : m.id)}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-full border py-0.5 pl-1 pr-2.5 text-[11px] font-semibold transition-colors",
+                          active
+                            ? "border-primary bg-primary/15 text-primary"
+                            : "border-border bg-card text-muted-foreground hover:text-foreground",
+                        )}
+                        data-testid={`filter-payer-${m.id}`}
+                      >
+                        <MemberAvatar name={m.name} className="h-4 w-4 text-[8px]" />
+                        {m.name}
+                      </button>
+                    );
+                  })}
+                  {settledEarlyCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setOnlyUnsettled((prev) => !prev)}
+                      className={cn(
+                        "rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors",
+                        onlyUnsettled
+                          ? "border-primary bg-primary/15 text-primary"
+                          : "border-border bg-card text-muted-foreground hover:text-foreground",
+                      )}
+                      data-testid="filter-only-unsettled"
+                    >
+                      未精算のみ
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Summary row */}
             {paymentList.length > 0 && (
               <div className="mb-3 flex items-center justify-between text-xs text-muted-foreground">
-                <span>
-                  支払い {paymentList.length} 件
-                  {settledEarlyCount > 0 && `（うち先に精算 ${settledEarlyCount} 件）`}
-                </span>
-                <span>合計 <CountUp value={totalSpent} render={formatYen} className="money font-bold text-foreground tabular-nums" /></span>
+                {isPaymentFilterActive ? (
+                  <>
+                    <span>
+                      絞り込み：{filteredPayments.length} / {paymentList.length} 件
+                      <button
+                        type="button"
+                        onClick={clearPaymentFilters}
+                        className="ml-2 font-semibold text-primary underline-offset-4 hover:underline"
+                        data-testid="button-clear-payment-filters"
+                      >
+                        解除
+                      </button>
+                    </span>
+                    <span>
+                      小計{" "}
+                      <span className="money font-bold text-foreground tabular-nums">
+                        {formatYen(filteredTotal)}
+                      </span>
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      支払い {paymentList.length} 件
+                      {settledEarlyCount > 0 && `（うち先に精算 ${settledEarlyCount} 件）`}
+                    </span>
+                    <span>合計 <CountUp value={totalSpent} render={formatYen} className="money font-bold text-foreground tabular-nums" /></span>
+                  </>
+                )}
               </div>
             )}
 
@@ -2170,18 +2735,26 @@ export default function EventPage() {
               <motion.div {...fadeUp} transition={{ ...SPRING, delay: 0.05 }}>
                 <Card>
                   <CardContent className="py-12 text-center">
-                    <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent text-muted-foreground">
-                      <Receipt className="h-7 w-7" />
-                    </div>
+                    <FeatureIconTile icon="payments" className="mx-auto mb-4 h-14 w-14" />
                     <p className="mb-1 text-sm font-semibold text-foreground">まだ支払いがありません</p>
                     <p className="text-xs text-muted-foreground">「支払いを追加」ボタンで記録を始めましょう</p>
                   </CardContent>
                 </Card>
               </motion.div>
+            ) : filteredPayments.length === 0 ? (
+              <Card data-testid="card-payments-filter-empty">
+                <CardContent className="py-10 text-center">
+                  <p className="mb-1 text-sm font-semibold text-foreground">条件に合う支払いがありません</p>
+                  <p className="mb-3 text-xs text-muted-foreground">検索条件やメンバーの絞り込みを変更してみてください</p>
+                  <Button variant="outline" size="sm" onClick={clearPaymentFilters}>
+                    絞り込みを解除
+                  </Button>
+                </CardContent>
+              </Card>
             ) : (
               <div className="space-y-2">
                 <AnimatePresence>
-                {sortedPayments.map((p, index) => {
+                {filteredPayments.map((p, index) => {
                   const splitIds: number[] = JSON.parse(p.splitMemberIds);
                   const isAllMembers = splitIds.length === memberList.length;
                   const mode = (p.splitMode ?? "equal") as SplitMode;
@@ -2322,14 +2895,18 @@ export default function EventPage() {
                 isLoading={settlementQuery.isLoading}
                 event={event}
                 memberList={memberList}
+                myMember={myMember}
                 payments={paymentList}
                 paymentCount={paymentList.length}
                 totalSpent={totalSpent}
                 perPersonAvg={perPersonAvg}
                 maxAbsBalance={maxAbsBalance}
                 settlement={settlement}
+                checkedKeys={checkedKeys}
+                onToggleTransferCheck={(args) => toggleTransferCheckMutation.mutate(args)}
                 settlementRef={settlementRef}
                 exportingImage={exportingImage}
+                onShareSummary={handleShareSummary}
                 onCopySummary={handleCopySummary}
                 onDownloadCsv={handleDownloadCsv}
                 onDownloadImage={handleDownloadImage}
@@ -2356,14 +2933,18 @@ export default function EventPage() {
               isLoading={settlementQuery.isLoading}
               event={event}
               memberList={memberList}
+              myMember={myMember}
               payments={paymentList}
               paymentCount={paymentList.length}
               totalSpent={totalSpent}
               perPersonAvg={perPersonAvg}
               maxAbsBalance={maxAbsBalance}
               settlement={settlement}
+              checkedKeys={checkedKeys}
+              onToggleTransferCheck={(args) => toggleTransferCheckMutation.mutate(args)}
               settlementRef={settlementRef}
               exportingImage={exportingImage}
+              onShareSummary={handleShareSummary}
               onCopySummary={handleCopySummary}
               onDownloadCsv={handleDownloadCsv}
               onDownloadImage={handleDownloadImage}
@@ -2408,6 +2989,7 @@ export default function EventPage() {
         members={memberList}
         payment={editingPayment}
         prefill={paymentPrefill}
+        defaultPayerId={myMember?.id ?? null}
       />
       <AddMemberDialog open={addMemberOpen} onOpenChange={setAddMemberOpen} eventId={eventId} />
       {event && <ShareDialog open={shareOpen} onOpenChange={setShareOpen} event={event} />}
@@ -2497,6 +3079,11 @@ export default function EventPage() {
 
       <PayoutPreferenceDialog
         member={payoutTarget}
+        isMe={payoutTarget !== null && myMember?.id === payoutTarget.id}
+        onToggleMe={() => {
+          if (!payoutTarget) return;
+          handleToggleMyMember(payoutTarget);
+        }}
         onOpenChange={(open) => { if (!open) setPayoutTarget(null); }}
         onSelect={(payoutPreference) => {
           if (!payoutTarget) return;

@@ -218,6 +218,120 @@ export function dayNumberOf(
   return fallbackIndex + 1;
 }
 
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/** 端末のローカル日付を "YYYY-MM-DD" で返す */
+export function todayDateKey(now: Date = new Date()): string {
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+}
+
+/** "YYYY-MM-DD" に日数を足した "YYYY-MM-DD" を返す（UTCズレを避けるためローカル日付で計算） */
+export function addDaysToDateKey(dateKey: string, days: number): string {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  if (!year || !month || !day) return dateKey;
+  const dt = new Date(year, month - 1, day + days);
+  return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+}
+
+/** 次の土曜日（今日が土曜なら今日）の "YYYY-MM-DD" を返す */
+export function nextSaturdayDateKey(now: Date = new Date()): string {
+  const dow = now.getDay(); // 0=Sun ... 6=Sat
+  const offset = (6 - dow + 7) % 7;
+  return addDaysToDateKey(todayDateKey(now), offset);
+}
+
+/** 2つの "YYYY-MM-DD" の日数差（end - start）を整数で返す。不正な形式は null */
+export function diffDaysBetween(startKey: string, endKey: string): number | null {
+  const [sy, sm, sd] = startKey.split("-").map(Number);
+  const [ey, em, ed] = endKey.split("-").map(Number);
+  if (!sy || !sm || !sd || !ey || !em || !ed) return null;
+  const startMs = Date.UTC(sy, sm - 1, sd);
+  const endMs = Date.UTC(ey, em - 1, ed);
+  return Math.round((endMs - startMs) / 86_400_000);
+}
+
+/** 旅行日程の泊数ラベル（例: "日帰り", "1泊2日", "2泊3日"） */
+export function formatTripDurationLabel(startDate: string, endDate: string): string | null {
+  const diff = diffDaysBetween(startDate, endDate);
+  if (diff === null || diff < 0) return null;
+  if (diff === 0) return "日帰り";
+  return `${diff}泊${diff + 1}日`;
+}
+
+export interface TripDayChoice {
+  dateKey: string;
+  dayNumber: number; // > 0 なら "Day N" 表示
+  shortDate: string; // "8/10（月）"
+}
+
+/**
+ * 旅程ダイアログのクイック日付チップ候補を組み立てる。
+ * - 旅行の startDate 〜 endDate（最大 14 日）を優先して展開
+ * - 既存の予定で使われている日付も重複なく追加
+ */
+export function buildTripDayChoices(
+  startDate: string | null | undefined,
+  endDate: string | null | undefined,
+  extraDates: string[] = [],
+): TripDayChoice[] {
+  const dateSet = new Set<string>();
+  const MAX_RANGE_DAYS = 14;
+
+  if (startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+    if (endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate) && endDate >= startDate) {
+      const diff = diffDaysBetween(startDate, endDate) ?? 0;
+      const count = Math.min(diff + 1, MAX_RANGE_DAYS);
+      for (let i = 0; i < count; i++) {
+        dateSet.add(addDaysToDateKey(startDate, i));
+      }
+    } else {
+      // 開始日のみ設定されている場合は 3 日分をヒントとして提示
+      for (let i = 0; i < 3; i++) {
+        dateSet.add(addDaysToDateKey(startDate, i));
+      }
+    }
+  }
+
+  for (const d of extraDates) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      dateSet.add(d);
+    }
+  }
+
+  return Array.from(dateSet)
+    .sort((a, b) => a.localeCompare(b))
+    .map((dateKey, idx) => ({
+      dateKey,
+      dayNumber: dayNumberOf(dateKey, startDate ?? null, idx),
+      shortDate: formatShortDate(dateKey),
+    }));
+}
+
+/** "YYYY-MM-DDTHH:mm" → { date: "YYYY-MM-DD", time: "HH:mm" } */
+export function splitDateTime(value: string | null | undefined): { date: string; time: string } {
+  if (!value) return { date: "", time: "" };
+  const date = value.length >= 10 ? value.slice(0, 10) : "";
+  const time = value.length >= 16 ? value.slice(11, 16) : "";
+  return { date, time };
+}
+
+/** 日付と時刻が揃っていれば "YYYY-MM-DDTHH:mm" を返す */
+export function combineDateAndTime(date: string, time: string): string {
+  if (!date || !time) return "";
+  return `${date}T${time}`;
+}
+
+/** "YYYY-MM-DDTHH:mm" に分を加算した "YYYY-MM-DDTHH:mm" を返す（日付またぎ対応） */
+export function shiftDateTimeMinutes(dateTime: string, deltaMinutes: number): string {
+  const { date, time } = splitDateTime(dateTime);
+  if (!date || !time) return "";
+  const [y, m, d] = date.split("-").map(Number);
+  const [hh, mm] = time.split(":").map(Number);
+  if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) return "";
+  const dt = new Date(y, m - 1, d, hh, mm + deltaMinutes);
+  return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}T${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+}
+
 export function googleMapsUrl(address: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
 }

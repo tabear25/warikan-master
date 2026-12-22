@@ -192,3 +192,30 @@ export async function copyToClipboard(text: string): Promise<boolean> {
 export function safeFileName(base: string): string {
   return base.replace(/[\\/:*?"<>|]/g, "_").slice(0, 50) || "warikan";
 }
+
+/** Web Share API（スマホのネイティブ共有シート等）が利用可能か判定する。 */
+export function canNativeShare(): boolean {
+  return typeof navigator !== "undefined" && typeof navigator.share === "function";
+}
+
+/**
+ * Web Share API で共有する。
+ * ユーザーがキャンセルした場合は "cancelled"、完了は "shared"、失敗・非対応は "failed" を返す。
+ */
+export async function shareNative(data: {
+  title?: string;
+  text?: string;
+  url?: string;
+}): Promise<"shared" | "cancelled" | "failed"> {
+  if (!canNativeShare()) return "failed";
+  try {
+    await navigator.share(data);
+    return "shared";
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return "cancelled";
+    }
+    return "failed";
+  }
+}
+

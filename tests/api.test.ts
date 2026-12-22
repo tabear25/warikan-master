@@ -751,3 +751,128 @@ describe("部分精算 (POST/DELETE /api/events/:id/partial-settlements)", () =>
     expect(await ctx.storage.getPartialSettlementsByEvent(eventId)).toHaveLength(0);
   });
 });
+
+describe("送金済みチェック（GET / PUT /api/events/:id/transfer-checks）", () => {
+  let ctx: TestApp;
+  let eventId: number;
+  let memberIds: number[];
+
+  beforeEach(async () => {
+    ctx = await createTestApp();
+    const res = await createEvent(ctx, {
+      keyword: `check-${Math.floor(Math.random() * 1e9)}`,
+      memberNames: ["田中", "鈴木"],
+    });
+    eventId = res.body.event.id;
+    memberIds = res.body.members.map((m: { id: number }) => m.id);
+  });
+
+  it("チェックの ON / 冪等な再送 / OFF が正しく永続化される", async () => {
+    const initial = await request(ctx.app).get(`/api/events/${eventId}/transfer-checks`);
+    expect(initial.status).toBe(200);
+    expect(initial.body).toEqual([]);
+
+    const payload = {
+      scopeKey: "remaining",
+      from: "鈴木",
+      to: "田中",
+      amount: 2500,
+      checked: true,
+    };
+    const checked = await request(ctx.app).put(`/api/events/${eventId}/transfer-checks`).send(payload);
+    expect(checked.status).toBe(200);
+    expect(checked.body).toHaveLength(1);
+    expect(checked.body[0]).toMatchObject({
+      scopeKey: "remaining",
+      fromName: "鈴木",
+      toName: "田中",
+      amount: 2500,
+    });
+
+    // 同じ内容で再度 true を送っても重複しない
+    const duplicate = await request(ctx.app).put(`/api/events/${eventId}/transfer-checks`).send(payload);
+    expect(duplicate.status).toBe(200);
+    expect(duplicate.body).toHaveLength(1);
+
+    // false で解除できる
+    const unchecked = await request(ctx.app)
+      .put(`/api/events/${eventId}/transfer-checks`)
+      .send({ ...payload, checked: false });
+    expect(unchecked.status).toBe(200);
+    expect(unchecked.body).toEqual([]);
+  });
+
+  it("精算済みイベントでも送金チェックの切り替えができる", async () => {
+    await request(ctx.app).post(`/api/events/${eventId}/settle`);
+    const res = await request(ctx.app).put(`/api/events/${eventId}/transfer-checks`).send({
+      scopeKey: "remaining",
+      from: "鈴木",
+      to: "田中",
+      amount: 3000,
+      checked: true,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveLength(1);
+  });
+
+  it("不正な scopeKey・金額は 400、存在しないイベントは 404", async () => {
+    const badScope = await request(ctx.app).put(`/api/events/${eventId}/transfer-checks`).send({
+      scopeKey: "invalid",
+      from: "鈴木",
+      to: "田中",
+      amount: 1000,
+      checked: true,
+    });
+    expect(badScope.status).toBe(400);
+
+    const badAmount = await request(ctx.app).put(`/api/events/${eventId}/transfer-checks`).send({
+      scopeKey: "remaining",
+      from: "鈴木",
+      to: "田中",
+      amount: 0,
+      checked: true,
+    });
+    expect(badAmount.status).toBe(400);
+
+    expect((await request(ctx.app).get("/api/events/999999/transfer-checks")).status).toBe(404);
+  });
+
+  it("部分精算を取り消すと、その区切りの送金チェックも一緒に消える", async () => {
+    const pay = await request(ctx.app).post(`/api/events/${eventId}/payments`).send({
+      payerId: memberIds[0],
+      amount: 10_000,
+      description: "宿代",
+      splitMemberIds: memberIds,
+    });
+    const partial = await request(ctx.app)
+      .post(`/api/events/${eventId}/partial-settlements`)
+      .send({ paymentIds: [pay.body.id] });
+    const partialScope = `partial:${partial.body.id}`;
+
+    await request(ctx.app).put(`/api/events/${eventId}/transfer-checks`).send({
+      scopeKey: partialScope,
+      from: "鈴木",
+      to: "田中",
+      amount: 5000,
+      checked: true,
+    });
+    expect((await request(ctx.app).get(`/api/events/${eventId}/transfer-checks`)).body).toHaveLength(1);
+
+    await request(ctx.app).delete(`/api/events/${eventId}/partial-settlements/${partial.body.id}`);
+    expect((await request(ctx.app).get(`/api/events/${eventId}/transfer-checks`)).body).toEqual([]);
+  });
+
+  it("イベント削除で送金チェックもカスケード削除される", async () => {
+    await request(ctx.app).put(`/api/events/${eventId}/transfer-checks`).send({
+      scopeKey: "remaining",
+      from: "鈴木",
+      to: "田中",
+      amount: 2000,
+      checked: true,
+    });
+    const del = await request(ctx.app).delete(`/api/admin/events/${eventId}`).set(ADMIN_HEADERS);
+    expect(del.status).toBe(200);
+    expect(await ctx.storage.getTransferChecksByEvent(eventId)).toHaveLength(0);
+  });
+});
+

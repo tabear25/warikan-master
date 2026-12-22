@@ -105,6 +105,33 @@ export const scheduleItems = sqliteTable(
   (table) => [index("schedule_items_event_id_idx").on(table.eventId)],
 );
 
+// 送金リストの「送金済みチェック」状態（グループ全員で共有）。
+// scopeKey は "remaining"（残りの精算）または "partial:<id>"（部分精算の区切り）。
+// 金額までキーに含めることで、あとから支払いが追加されて送金額が変わった場合は
+// 古いチェックが自動的に一致しなくなる（誤って送金済み扱いにならない）。
+export const transferChecks = sqliteTable(
+  "transfer_checks",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    eventId: integer("event_id").notNull(),
+    scopeKey: text("scope_key").notNull(),
+    fromName: text("from_name").notNull(),
+    toName: text("to_name").notNull(),
+    amount: integer("amount").notNull(),
+    checkedAt: text("checked_at").notNull(),
+  },
+  (table) => [
+    index("transfer_checks_event_id_idx").on(table.eventId),
+    uniqueIndex("transfer_checks_unique_key").on(
+      table.eventId,
+      table.scopeKey,
+      table.fromName,
+      table.toName,
+      table.amount,
+    ),
+  ],
+);
+
 // ---------------------------------------------------------------------------
 // Field length limits (shared between client and server) — guard against DoS
 // and keep inputs reasonable.
@@ -158,6 +185,7 @@ export const insertMemberSchema = createInsertSchema(members).omit({ id: true })
 export const insertPaymentSchema = createInsertSchema(payments).omit({ id: true });
 export const insertPartialSettlementSchema = createInsertSchema(partialSettlements).omit({ id: true });
 export const insertScheduleItemSchema = createInsertSchema(scheduleItems).omit({ id: true });
+export const insertTransferCheckSchema = createInsertSchema(transferChecks).omit({ id: true });
 
 export type Event = typeof events.$inferSelect;
 export type InsertEvent = z.infer<typeof insertEventSchema>;
@@ -169,6 +197,8 @@ export type PartialSettlement = typeof partialSettlements.$inferSelect;
 export type InsertPartialSettlement = z.infer<typeof insertPartialSettlementSchema>;
 export type ScheduleItem = typeof scheduleItems.$inferSelect;
 export type InsertScheduleItem = z.infer<typeof insertScheduleItemSchema>;
+export type TransferCheck = typeof transferChecks.$inferSelect;
+export type InsertTransferCheck = z.infer<typeof insertTransferCheckSchema>;
 
 // ---------------------------------------------------------------------------
 // Payment input schema (used by both the API and the client form).
@@ -488,3 +518,30 @@ export const ogpRequestSchema = z.object({
     .max(LIMITS.url, `URLは${LIMITS.url}文字以内で入力してください`)
     .refine(isHttpUrl, "http(s) の URL を入力してください"),
 });
+
+// 送金済みチェックの複合キー（クライアントとサーバで一致判定に使う）。
+export function transferCheckKey(
+  scopeKey: string,
+  fromName: string,
+  toName: string,
+  amount: number,
+): string {
+  return `${scopeKey}\0${fromName}\0${toName}\0${Math.round(amount)}`;
+}
+
+// 送金済みチェックの切替リクエスト（PUT /api/events/:id/transfer-checks）。
+export const toggleTransferCheckInputSchema = z.object({
+  scopeKey: z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === "remaining" || /^partial:\d+$/.test(value),
+      "対象スコープが不正です",
+    ),
+  from: z.string().trim().min(1, "送金元を指定してください").max(LIMITS.memberName),
+  to: z.string().trim().min(1, "送金先を指定してください").max(LIMITS.memberName),
+  amount: z.number().int("金額は整数で指定してください").positive().max(100_000_000),
+  checked: z.boolean(),
+});
+
+export type ToggleTransferCheckInput = z.infer<typeof toggleTransferCheckInputSchema>;

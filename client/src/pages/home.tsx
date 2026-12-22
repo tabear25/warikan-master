@@ -3,6 +3,7 @@ import { useLocation, Link } from "wouter";
 import { useMutation } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { apiRequest } from "@/lib/queryClient";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -10,7 +11,25 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { AppHeader } from "@/components/app-header";
 import { LogoTile } from "@/components/logo";
-import { ArrowRight, Coins, HelpCircle, KeyRound, PlusCircle, QrCode, Users } from "lucide-react";
+import {
+  loadRecentEvents,
+  recordRecentEvent,
+  removeRecentEvent,
+  type RecentEventEntry,
+} from "@/lib/recent-events";
+import { EVENT_TYPE_ICON, formatShortDate } from "@/lib/schedule";
+import {
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  Coins,
+  HelpCircle,
+  KeyRound,
+  PlusCircle,
+  QrCode,
+  Users,
+  X,
+} from "lucide-react";
 import type { Event, Member } from "@shared/schema";
 import { SPRING, SPRING_SLOW, fadeUp } from "@/lib/motion";
 
@@ -23,6 +42,7 @@ const FEATURES = [
 export default function Home() {
   const [, setLocation] = useLocation();
   const [keyword, setKeyword] = useState("");
+  const [recentEvents, setRecentEvents] = useState<RecentEventEntry[]>(() => loadRecentEvents());
   const { toast } = useToast();
 
   const joinMutation = useMutation({
@@ -31,6 +51,7 @@ export default function Home() {
       return res.json() as Promise<{ event: Event; members: Member[] }>;
     },
     onSuccess: (data) => {
+      setRecentEvents(recordRecentEvent(data.event));
       setLocation(`/event/${data.event.id}`);
     },
     onError: (err: Error) => {
@@ -46,6 +67,10 @@ export default function Home() {
     e.preventDefault();
     if (!keyword.trim()) return;
     joinMutation.mutate(keyword.trim());
+  };
+
+  const handleRemoveRecent = (eventId: number) => {
+    setRecentEvents(removeRecentEvent(eventId));
   };
 
   return (
@@ -104,6 +129,75 @@ export default function Home() {
               ))}
             </div>
           </motion.div>
+
+          {/* 最近開いたイベント（端末ローカル履歴：合言葉の再入力なしでワンタップ復帰） */}
+          {recentEvents.length > 0 && (
+            <motion.div {...fadeUp} transition={{ ...SPRING, delay: 0.06 }}>
+              <Card data-testid="card-recent-events" className="rounded-3xl">
+                <CardHeader className="pb-2.5 pt-4">
+                  <div className="flex items-center gap-2">
+                    <Clock className="h-4 w-4 text-primary" />
+                    <CardTitle className="text-sm font-bold">最近開いたイベント</CardTitle>
+                  </div>
+                  <CardDescription className="text-xs">
+                    この端末で開いたイベントにワンタップで戻れます
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-1.5 pb-4">
+                  {recentEvents.map((item) => {
+                    const TypeIcon = EVENT_TYPE_ICON[item.type];
+                    const dateRange = item.startDate
+                      ? `${formatShortDate(item.startDate)}${item.endDate && item.endDate !== item.startDate ? ` 〜 ${formatShortDate(item.endDate)}` : ""}`
+                      : null;
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center gap-2 rounded-2xl border border-border/70 bg-accent/35 p-2 transition-colors hover:bg-accent/70"
+                        data-testid={`recent-event-${item.id}`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setLocation(`/event/${item.id}`)}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        >
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                            <TypeIcon className="h-4 w-4" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold text-foreground">{item.name}</span>
+                              {item.isSettled && (
+                                <Badge variant="secondary" className="gap-0.5 px-1.5 py-0 text-[10px] text-positive">
+                                  <CheckCircle2 className="h-2.5 w-2.5" />
+                                  精算済み
+                                </Badge>
+                              )}
+                            </span>
+                            <span className="block truncate text-[11px] text-muted-foreground">
+                              合言葉: {item.keyword}
+                              {dateRange ? ` · ${dateRange}` : ""}
+                            </span>
+                          </span>
+                          <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        </button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleRemoveRecent(item.id)}
+                          className="h-7 w-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                          aria-label={`${item.name}を履歴から削除`}
+                          data-testid={`button-remove-recent-${item.id}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </CardContent>
+              </Card>
+            </motion.div>
+          )}
 
           {/* Join / Create Cards — PC では横並び */}
           <div className="space-y-4 lg:grid lg:grid-cols-2 lg:items-stretch lg:gap-5 lg:space-y-0">
