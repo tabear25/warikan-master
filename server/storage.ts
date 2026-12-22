@@ -9,11 +9,13 @@ import {
   type InsertPartialSettlement,
   type ScheduleItem,
   type InsertScheduleItem,
+  type TransferCheck,
   events,
   members,
   payments,
   partialSettlements,
   scheduleItems,
+  transferChecks,
 } from "@shared/schema";
 import { drizzle } from "drizzle-orm/libsql";
 import { createClient } from "@libsql/client";
@@ -129,6 +131,17 @@ export interface IStorage {
   createScheduleItem(item: InsertScheduleItem): Promise<ScheduleItem>;
   updateScheduleItem(id: number, fields: Partial<InsertScheduleItem>): Promise<ScheduleItem | undefined>;
   deleteScheduleItem(id: number): Promise<void>;
+
+  // Transfer completion checks（送金済みチェック）
+  getTransferChecksByEvent(eventId: number): Promise<TransferCheck[]>;
+  setTransferCheck(
+    eventId: number,
+    scopeKey: string,
+    fromName: string,
+    toName: string,
+    amount: number,
+    checked: boolean,
+  ): Promise<TransferCheck[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -156,10 +169,11 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteEvent(id: number): Promise<void> {
-    // Cascade delete schedule items, payments, partial settlements and members
+    // Cascade delete schedule items, transfer checks, payments, partial settlements and members
     // before the event, atomically so a crash mid-delete cannot leave orphaned rows.
     await this.db.transaction(async (tx) => {
       await tx.delete(scheduleItems).where(eq(scheduleItems.eventId, id)).run();
+      await tx.delete(transferChecks).where(eq(transferChecks.eventId, id)).run();
       await tx.delete(payments).where(eq(payments.eventId, id)).run();
       await tx.delete(partialSettlements).where(eq(partialSettlements.eventId, id)).run();
       await tx.delete(members).where(eq(members.eventId, id)).run();
@@ -339,7 +353,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deletePartialSettlement(id: number, eventId: number): Promise<void> {
-    // 含まれていた支払いを未精算に戻してから区切りを消す（支払い自体は消さない）。
+    // 含まれていた支払いを未精算に戻してから区切りと紐づく送金チェックを消す（支払い自体は消さない）。
     // eventId を条件に入れるのは payments_event_id_idx を効かせるため。
     await this.db.transaction(async (tx) => {
       await tx
@@ -347,13 +361,17 @@ export class DatabaseStorage implements IStorage {
         .set({ partialSettlementId: null })
         .where(and(eq(payments.eventId, eventId), eq(payments.partialSettlementId, id)))
         .run();
+      await tx
+        .delete(transferChecks)
+        .where(and(eq(transferChecks.eventId, eventId), eq(transferChecks.scopeKey, `partial:${id}`)))
+        .run();
       await tx.delete(partialSettlements).where(eq(partialSettlements.id, id)).run();
     });
   }
 
   // Schedule items
   async getScheduleItemsByEvent(eventId: number): Promise<ScheduleItem[]> {
-    const items = await db
+    const items = await this.db
       .select()
       .from(scheduleItems)
       .where(eq(scheduleItems.eventId, eventId))
@@ -393,6 +411,54 @@ export class DatabaseStorage implements IStorage {
         .run();
       await tx.delete(scheduleItems).where(eq(scheduleItems.id, id)).run();
     });
+  }
+
+  // Transfer completion checks（送金済みチェック）
+  async getTransferChecksByEvent(eventId: number): Promise<TransferCheck[]> {
+    return this.db
+      .select()
+      .from(transferChecks)
+      .where(eq(transferChecks.eventId, eventId))
+      .orderBy(asc(transferChecks.id))
+      .all();
+  }
+
+  async setTransferCheck(
+    eventId: number,
+    scopeKey: string,
+    fromName: string,
+    toName: string,
+    amount: number,
+    checked: boolean,
+  ): Promise<TransferCheck[]> {
+    if (checked) {
+      await this.db
+        .insert(transferChecks)
+        .values({
+          eventId,
+          scopeKey,
+          fromName,
+          toName,
+          amount: Math.round(amount),
+          checkedAt: new Date().toISOString(),
+        })
+        .onConflictDoNothing()
+        .run();
+    } else {
+      await this.db
+        .delete(transferChecks)
+        .where(
+          and(
+            eq(transferChecks.eventId, eventId),
+            eq(transferChecks.scopeKey, scopeKey),
+            eq(transferChecks.fromName, fromName),
+            eq(transferChecks.toName, toName),
+            eq(transferChecks.amount, Math.round(amount)),
+          ),
+        )
+        .run();
+    }
+    return this.getTransferChecksByEvent(eventId);
   }
 }
 

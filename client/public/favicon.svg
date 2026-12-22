@@ -1,9 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <rect width="48" height="48" rx="13" fill="hsl(211 100% 45%)"/>
-  <g stroke="#fff" fill="none">
-    <path d="M15 12 L24 24.5 L33 12" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M24 24.5 L24 37" stroke-width="3.2" stroke-linecap="round"/>
-    <path d="M18.5 28 L29.5 28" stroke-width="3.2" stroke-linecap="round"/>
-    <path d="M18.5 33 L29.5 33" stroke-width="3.2" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="wm-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1888FF" />
+      <stop offset="100%" stop-color="#0052CC" />
+    </linearGradient>
+  </defs>
+  <rect width="48" height="48" rx="11.5" fill="url(#wm-bg)" />
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M15.2 11.8 L24 25.6" stroke="#FFFFFF" stroke-width="5.6" />
+    <path d="M32.8 11.8 L24 25.6" stroke="#67E8F9" stroke-opacity="0.86" stroke-width="5.6" />
+    <path d="M24 26.2 L24 37.2" stroke="#FFFFFF" stroke-width="5.0" />
+    <path d="M16.8 27.2 L31.2 27.2" stroke="#FFFFFF" stroke-width="3.6" />
+    <path d="M16.8 32.6 L31.2 32.6" stroke="#C4F4FF" stroke-width="3.6" />
   </g>
 </svg>

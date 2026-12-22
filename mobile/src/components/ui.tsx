@@ -17,7 +17,7 @@ import { useTheme, ThemeColors } from "@/theme";
 type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
 // ---------------------------------------------------------------------------
-// Logo — a circular ¥ mark echoing the web app's WaricanLogo.
+// Logo — modern flat squircle ¥ mark echoing the web app's WaricanLogo.
 // ---------------------------------------------------------------------------
 export function Logo({ size = 32 }: { size?: number }) {
   const { colors } = useTheme();
@@ -26,14 +26,13 @@ export function Logo({ size = 32 }: { size?: number }) {
       style={{
         width: size,
         height: size,
-        borderRadius: size / 2,
-        borderWidth: 2,
-        borderColor: colors.primary,
+        borderRadius: Math.round(size * 0.24),
+        backgroundColor: colors.primary,
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      <Text style={{ color: colors.primary, fontWeight: "800", fontSize: size * 0.5 }}>¥</Text>
+      <Text style={{ color: colors.primaryForeground, fontWeight: "800", fontSize: size * 0.56 }}>¥</Text>
     </View>
   );
 }

@@ -11,7 +11,9 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useToast } from "@/hooks/use-toast";
 import { AppHeader } from "@/components/app-header";
 import { MemberAvatar } from "@/components/member-avatar";
+import { TripDateRangeInput } from "@/components/trip-date-range-input";
 import { cn } from "@/lib/utils";
+import { recordRecentEvent } from "@/lib/recent-events";
 import { EVENT_TYPE_ICON, EVENT_TYPE_LABEL } from "@/lib/schedule";
 import { Plus, Trash2, ChevronRight } from "lucide-react";
 import type { Event, EventType, Member } from "@shared/schema";
@@ -43,6 +45,7 @@ export default function CreateEvent() {
       return res.json() as Promise<{ event: Event; members: Member[] }>;
     },
     onSuccess: (data) => {
+      recordRecentEvent(data.event);
       toast({
         title: "イベントを作成しました🎉",
         description: `「${data.event.name}」が作成されました`,
@@ -217,31 +220,19 @@ export default function CreateEvent() {
 
                   {/* 旅行の日程（任意） */}
                   {eventType === "trip" && (
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1.5">
-                        <Label htmlFor="trip-start" className="text-sm">開始日（任意）</Label>
-                        <Input
-                          id="trip-start"
-                          data-testid="input-trip-start"
-                          type="date"
-                          value={startDate}
-                          onChange={(e) => setStartDate(e.target.value)}
-                          disabled={createMutation.isPending}
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="trip-end" className="text-sm">終了日（任意）</Label>
-                        <Input
-                          id="trip-end"
-                          data-testid="input-trip-end"
-                          type="date"
-                          value={endDate}
-                          min={startDate || undefined}
-                          onChange={(e) => setEndDate(e.target.value)}
-                          disabled={createMutation.isPending}
-                        />
-                      </div>
-                    </div>
+                    <TripDateRangeInput
+                      startDate={startDate}
+                      endDate={endDate}
+                      onChange={({ startDate: nextStart, endDate: nextEnd }) => {
+                        setStartDate(nextStart);
+                        setEndDate(nextEnd);
+                      }}
+                      disabled={createMutation.isPending}
+                      startInputId="trip-start"
+                      endInputId="trip-end"
+                      startTestId="input-trip-start"
+                      endTestId="input-trip-end"
+                    />
                   )}
                 </CardContent>
               </Card>

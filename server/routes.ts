@@ -20,6 +20,7 @@ import {
   partialSettlementInputSchema,
   scheduleItemInputSchema,
   ogpRequestSchema,
+  toggleTransferCheckInputSchema,
   type PartialSettlement,
   type Payment,
   type PaymentInput,
@@ -865,6 +866,50 @@ export async function registerRoutes(
     const result = calculateSettlementWithPartials(eventMembers, eventPayments, eventPartials);
 
     return res.json(result);
+  });
+
+  // 送金済みチェックの一覧取得。精算済みでも閲覧・切替できる（実際の送金は精算後に行われるため）。
+  app.get("/api/events/:id/transfer-checks", async (req, res) => {
+    const id = parseInt(String(req.params.id), 10);
+    if (isNaN(id) || id <= 0) {
+      return res.status(400).json({ error: "Invalid event ID" });
+    }
+
+    const event = await storage.getEvent(id);
+    if (!event) {
+      return res.status(404).json({ error: "Event not found" });
+    }
+
+    const checks = await storage.getTransferChecksByEvent(id);
+    return res.json(checks);
+  });
+
+  // 送金済みチェックの ON/OFF 切替（合言葉モデルに合わせて参加者は誰でも切替可）。
+  app.put("/api/events/:id/transfer-checks", writeLimiter, async (req, res) => {
+    const id = parseInt(String(req.params.id), 10);
+    if (isNaN(id) || id <= 0) {
+      return res.status(400).json({ error: "Invalid event ID" });
+    }
+
+    const event = await storage.getEvent(id);
+    if (!event) {
+      return res.status(404).json({ error: "Event not found" });
+    }
+
+    const parsed = toggleTransferCheckInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0].message });
+    }
+
+    const checks = await storage.setTransferCheck(
+      id,
+      parsed.data.scopeKey,
+      parsed.data.from,
+      parsed.data.to,
+      parsed.data.amount,
+      parsed.data.checked,
+    );
+    return res.json(checks);
   });
 
   // 部分精算（例: 3か月先の旅行で、ホテル代と飛行機代だけ先に精算する）。

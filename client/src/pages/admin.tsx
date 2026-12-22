@@ -333,7 +333,7 @@ export default function AdminPage() {
                     </Button>
                   </form>
                   <p className="mt-4 text-center text-xs text-muted-foreground">
-                    初期設定: admin / admin
+                    環境変数で設定した管理者ID・パスワードでログインしてください
                   </p>
                 </CardContent>
               </Card>

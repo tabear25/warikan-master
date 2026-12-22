@@ -11,12 +11,12 @@ import {
 } from "@/components/ui/accordion";
 import { Input } from "@/components/ui/input";
 import { AppHeader } from "@/components/app-header";
+import { FeatureIconTile } from "@/components/logo";
 import { useTheme } from "@/components/theme-provider";
 import {
   ArrowRight,
   CalendarDays,
   Coins,
-  HelpCircle,
   KeyRound,
   Moon,
   PlusCircle,
@@ -196,11 +196,34 @@ const FAQ_CATEGORIES: FaqCategory[] = [
         searchText: "部分精算 部分決済 一部だけ 先に精算 先払い 前払い 事前 旅行前 ホテル代 飛行機代 航空券 宿泊費 交通費 分けて精算 途中で精算 精算済み 取り消し",
       },
       {
+        id: "transfer-checks",
+        question: "誰が送金済みかを記録できますか？",
+        answer: (
+          <>
+            できます。精算結果の送金リストで各行の<strong className="font-semibold text-foreground">左側の丸いボタンをタップ</strong>すると
+            「送金済み」としてチェックが付き、メンバー全員と共有されます。精算確定後でも切り替えられます。
+          </>
+        ),
+        searchText: "送金済み チェック 完了 振込済み 支払った 共有 進捗",
+      },
+      {
+        id: "my-member-and-calc",
+        question: "入力をもっと手早くするコツはありますか？",
+        answer: (
+          <>
+            イベント画面上部の自分の名前をタップして<strong className="font-semibold text-foreground">「自分」に設定</strong>しておくと、
+            支払い追加時の支払者が自動で自分になり、精算画面でも自分の金額がひと目で分かります。
+            また、金額欄では <code className="rounded-md bg-muted px-1.5 py-0.5 font-display text-xs font-semibold">1200+800</code> のような簡単な計算式もそのまま入力できます。
+          </>
+        ),
+        searchText: "自分 デフォルト 支払者 計算式 電卓 足し算 レシート 履歴 最近開いた",
+      },
+      {
         id: "share-result",
         question: "精算結果を共有・保存したい",
         answer: (
           <>
-            精算結果の下部から、テキストのコピー・CSV・画像（PNG)で出力できます。
+            精算結果の下部から、テキストのコピー・CSV・画像（PNG）・対応端末からの直接共有で出力できます。
             画面右上の共有ボタンからは、リンクとQRコードで仲間を招待できます。
           </>
         ),
@@ -296,9 +319,7 @@ export default function Help() {
             {...fadeUp}
             transition={SPRING_SLOW}
           >
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-[28%] bg-primary text-primary-foreground shadow-md">
-              <HelpCircle className="h-8 w-8" />
-            </div>
+            <FeatureIconTile icon="guide" className="mx-auto mb-4 h-16 w-16" />
             <p className="mb-2 font-display text-[11px] font-semibold uppercase tracking-[0.3em] text-primary">
               Guide &amp; FAQ
             </p>
