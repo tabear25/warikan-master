@@ -15,10 +15,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { CategoryIcon } from "@/components/category-icon";
 import { cn } from "@/lib/utils";
 import {
   CATEGORY_LABEL,
+  OTHER_KIND_ICON_NAME,
   OTHER_KIND_LABEL,
+  SCHEDULE_CATEGORY_ICON_NAME,
+  TRANSPORT_MODE_ICON_NAME,
   TRANSPORT_MODE_LABEL,
   addDaysToDateKey,
   buildTripDayChoices,
@@ -31,7 +35,7 @@ import {
   splitDateTime,
   todayDateKey,
 } from "@/lib/schedule";
-import { BedDouble, CalendarDays, Clock, Loader2, Sparkles, TrainFront, X } from "lucide-react";
+import { CalendarDays, Clock, Loader2, X } from "lucide-react";
 import type {
   Member,
   OtherKind,
@@ -72,12 +76,6 @@ interface ScheduleItemDialogProps {
   /** 日付見出しの「+ 追加」から開いたときの初期日付（YYYY-MM-DD） */
   defaultDate?: string | null;
 }
-
-const CATEGORY_ICON = {
-  accommodation: BedDouble,
-  transport: TrainFront,
-  other: Sparkles,
-} as const;
 
 const TITLE_PLACEHOLDER: Record<ScheduleCategory, string> = {
   accommodation: "例：京都グランドホテル",
@@ -478,7 +476,12 @@ export function ScheduleItemDialog({
             className="grid grid-cols-3 gap-2"
           >
             {SCHEDULE_CATEGORIES.map((value) => {
-              const Icon = CATEGORY_ICON[value];
+              const iconName =
+                value === "transport" && category === "transport"
+                  ? TRANSPORT_MODE_ICON_NAME[mode]
+                  : value === "other" && category === "other"
+                    ? OTHER_KIND_ICON_NAME[kind]
+                    : SCHEDULE_CATEGORY_ICON_NAME[value];
               return (
                 <label
                   key={value}
@@ -492,7 +495,7 @@ export function ScheduleItemDialog({
                   data-testid={`schedule-category-${value}`}
                 >
                   <RadioGroupItem value={value} id={`schedule-category-${value}`} className="sr-only" />
-                  <Icon className="h-4 w-4" />
+                  <CategoryIcon name={iconName} className="h-8 w-8 shadow-sm" />
                   {CATEGORY_LABEL[value]}
                 </label>
               );
@@ -506,12 +509,20 @@ export function ScheduleItemDialog({
             <Label className="text-sm">移動手段</Label>
             <Select value={mode} onValueChange={(value) => setMode(value as TransportMode)}>
               <SelectTrigger data-testid="select-transport-mode">
-                <SelectValue />
+                <SelectValue>
+                  <span className="inline-flex items-center gap-2">
+                    <CategoryIcon name={TRANSPORT_MODE_ICON_NAME[mode]} className="h-5 w-5" />
+                    <span>{TRANSPORT_MODE_LABEL[mode]}</span>
+                  </span>
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {TRANSPORT_MODES.map((value) => (
                   <SelectItem key={value} value={value}>
-                    {TRANSPORT_MODE_LABEL[value]}
+                    <span className="inline-flex items-center gap-2">
+                      <CategoryIcon name={TRANSPORT_MODE_ICON_NAME[value]} className="h-5 w-5" />
+                      <span>{TRANSPORT_MODE_LABEL[value]}</span>
+                    </span>
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -523,12 +534,20 @@ export function ScheduleItemDialog({
             <Label className="text-sm">種別</Label>
             <Select value={kind} onValueChange={(value) => setKind(value as OtherKind)}>
               <SelectTrigger data-testid="select-other-kind">
-                <SelectValue />
+                <SelectValue>
+                  <span className="inline-flex items-center gap-2">
+                    <CategoryIcon name={OTHER_KIND_ICON_NAME[kind]} className="h-5 w-5" />
+                    <span>{OTHER_KIND_LABEL[kind]}</span>
+                  </span>
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {OTHER_KINDS.map((value) => (
                   <SelectItem key={value} value={value}>
-                    {OTHER_KIND_LABEL[value]}
+                    <span className="inline-flex items-center gap-2">
+                      <CategoryIcon name={OTHER_KIND_ICON_NAME[value]} className="h-5 w-5" />
+                      <span>{OTHER_KIND_LABEL[value]}</span>
+                    </span>
                   </SelectItem>
                 ))}
               </SelectContent>

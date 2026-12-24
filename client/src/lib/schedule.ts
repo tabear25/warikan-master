@@ -1,18 +1,3 @@
-import {
-  BedDouble,
-  Bus,
-  Camera,
-  Car,
-  CarFront,
-  CarTaxiFront,
-  Navigation,
-  Plane,
-  Sparkles,
-  Ticket,
-  TrainFront,
-  UtensilsCrossed,
-  type LucideIcon,
-} from "lucide-react";
 import type {
   EventType,
   OtherKind,
@@ -23,23 +8,45 @@ import type {
 
 // ---------------------------------------------------------------------------
 // ラベル・アイコン（イベントタイプ / スケジュールカテゴリ共通の見た目定義）
+// client/public/icons/<name>.png と 1 対 1 で対応する。
 // ---------------------------------------------------------------------------
+export type CategoryIconName =
+  | "flight"
+  | "shinkansen"
+  | "train"
+  | "bus"
+  | "car"
+  | "taxi"
+  | "navigation"
+  | "rentalcar"
+  | "accommodation"
+  | "restaurant"
+  | "sightseeing"
+  | "ticket"
+  | "other";
+
 export const EVENT_TYPE_LABEL: Record<EventType, string> = {
   trip: "旅行",
   meal: "食事",
   other: "その他",
 };
 
-export const EVENT_TYPE_ICON: Record<EventType, LucideIcon> = {
-  trip: Plane,
-  meal: UtensilsCrossed,
-  other: Sparkles,
+export const EVENT_TYPE_ICON_NAME: Record<EventType, CategoryIconName> = {
+  trip: "flight",
+  meal: "restaurant",
+  other: "other",
 };
 
 export const CATEGORY_LABEL: Record<ScheduleCategory, string> = {
   accommodation: "宿泊",
   transport: "移動",
   other: "その他",
+};
+
+export const SCHEDULE_CATEGORY_ICON_NAME: Record<ScheduleCategory, CategoryIconName> = {
+  accommodation: "accommodation",
+  transport: "train",
+  other: "other",
 };
 
 export const TRANSPORT_MODE_LABEL: Record<TransportMode, string> = {
@@ -60,22 +67,22 @@ export const OTHER_KIND_LABEL: Record<OtherKind, string> = {
   other: "その他",
 };
 
-const TRANSPORT_MODE_ICON: Record<TransportMode, LucideIcon> = {
-  shinkansen: TrainFront,
-  flight: Plane,
-  train: TrainFront,
-  bus: Bus,
-  car: Car,
-  taxi: CarTaxiFront,
-  other: Navigation,
+export const TRANSPORT_MODE_ICON_NAME: Record<TransportMode, CategoryIconName> = {
+  shinkansen: "shinkansen",
+  flight: "flight",
+  train: "train",
+  bus: "bus",
+  car: "car",
+  taxi: "taxi",
+  other: "navigation",
 };
 
-const OTHER_KIND_ICON: Record<OtherKind, LucideIcon> = {
-  rentalcar: CarFront,
-  restaurant: UtensilsCrossed,
-  sightseeing: Camera,
-  ticket: Ticket,
-  other: Sparkles,
+export const OTHER_KIND_ICON_NAME: Record<OtherKind, CategoryIconName> = {
+  rentalcar: "rentalcar",
+  restaurant: "restaurant",
+  sightseeing: "sightseeing",
+  ticket: "ticket",
+  other: "other",
 };
 
 // ---------------------------------------------------------------------------
@@ -102,12 +109,15 @@ export function parseScheduleMetadata(item: ScheduleItem): ScheduleItemMetadata 
   }
 }
 
-export function scheduleItemIcon(item: ScheduleItem, metadata: ScheduleItemMetadata): LucideIcon {
-  if (item.category === "accommodation") return BedDouble;
+export function scheduleItemIconName(
+  item: ScheduleItem,
+  metadata: ScheduleItemMetadata,
+): CategoryIconName {
+  if (item.category === "accommodation") return "accommodation";
   if (item.category === "transport") {
-    return TRANSPORT_MODE_ICON[metadata.mode ?? "other"] ?? Navigation;
+    return TRANSPORT_MODE_ICON_NAME[metadata.mode ?? "other"] ?? "navigation";
   }
-  return OTHER_KIND_ICON[metadata.kind ?? "other"] ?? Sparkles;
+  return OTHER_KIND_ICON_NAME[metadata.kind ?? "other"] ?? "other";
 }
 
 // カードに出す小バッジのラベル（宿泊 / 新幹線 / 飲食店 など、少し具体的に）。

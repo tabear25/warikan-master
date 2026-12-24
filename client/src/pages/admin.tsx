@@ -22,6 +22,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { AppHeader } from "@/components/app-header";
+import { CategoryIcon } from "@/components/category-icon";
 import { MemberAvatar } from "@/components/member-avatar";
 import {
   Calendar,
@@ -33,7 +34,7 @@ import {
   Trash2,
   Users,
 } from "lucide-react";
-import { EVENT_TYPE_ICON, EVENT_TYPE_LABEL } from "@/lib/schedule";
+import { EVENT_TYPE_ICON_NAME, EVENT_TYPE_LABEL } from "@/lib/schedule";
 import type { Event, EventType, Member } from "@shared/schema";
 import { EVENT_TYPES } from "@shared/schema";
 
@@ -65,10 +66,9 @@ function EventTypeBadge({ type }: { type: string }) {
   const typeKey: EventType = (EVENT_TYPES as readonly string[]).includes(type)
     ? (type as EventType)
     : "other";
-  const Icon = EVENT_TYPE_ICON[typeKey];
   return (
-    <Badge variant="outline" className="gap-1 text-xs">
-      <Icon className="h-3 w-3 text-primary" />
+    <Badge variant="outline" className="gap-1.5 pl-1 text-xs">
+      <CategoryIcon name={EVENT_TYPE_ICON_NAME[typeKey]} className="h-4 w-4" />
       {EVENT_TYPE_LABEL[typeKey]}
     </Badge>
   );

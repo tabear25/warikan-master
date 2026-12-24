@@ -18,6 +18,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { MemberAvatar } from "@/components/member-avatar";
+import { CategoryIcon } from "@/components/category-icon";
 import { FeatureIconTile } from "@/components/logo";
 import { ScheduleItemDialog } from "@/components/schedule-item-dialog";
 import { cn } from "@/lib/utils";
@@ -30,7 +31,7 @@ import {
   groupScheduleByDay,
   parseScheduleMetadata,
   scheduleItemBadgeLabel,
-  scheduleItemIcon,
+  scheduleItemIconName,
   timeRangeLabel,
 } from "@/lib/schedule";
 import {
@@ -77,7 +78,7 @@ function ScheduleItemRow({
   onShowPayments,
 }: ScheduleItemRowProps) {
   const metadata = parseScheduleMetadata(item);
-  const Icon = scheduleItemIcon(item, metadata);
+  const iconName = scheduleItemIconName(item, metadata);
   const time = timeRangeLabel(item);
   const badgeLabel = scheduleItemBadgeLabel(item, metadata);
   const payerName = item.payerId != null ? members.find((m) => m.id === item.payerId)?.name : undefined;
@@ -120,9 +121,7 @@ function ScheduleItemRow({
     >
       {/* タイムラインのレール */}
       <div className="flex w-9 shrink-0 flex-col items-center">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary ring-1 ring-primary/15">
-          <Icon className="h-4 w-4" />
-        </div>
+        <CategoryIcon name={iconName} className="h-9 w-9 shadow-sm" />
         {!isLast && <div className="mt-1.5 w-px flex-1 rounded-full bg-border" />}
       </div>
 
