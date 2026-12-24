@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { AppHeader } from "@/components/app-header";
+import { CategoryIcon } from "@/components/category-icon";
 import { LogoTile } from "@/components/logo";
 import {
   loadRecentEvents,
@@ -17,7 +18,7 @@ import {
   removeRecentEvent,
   type RecentEventEntry,
 } from "@/lib/recent-events";
-import { EVENT_TYPE_ICON, formatShortDate } from "@/lib/schedule";
+import { EVENT_TYPE_ICON_NAME, formatShortDate } from "@/lib/schedule";
 import {
   ArrowRight,
   CheckCircle2,
@@ -145,7 +146,6 @@ export default function Home() {
                 </CardHeader>
                 <CardContent className="space-y-1.5 pb-4">
                   {recentEvents.map((item) => {
-                    const TypeIcon = EVENT_TYPE_ICON[item.type];
                     const dateRange = item.startDate
                       ? `${formatShortDate(item.startDate)}${item.endDate && item.endDate !== item.startDate ? ` 〜 ${formatShortDate(item.endDate)}` : ""}`
                       : null;
@@ -160,9 +160,7 @@ export default function Home() {
                           onClick={() => setLocation(`/event/${item.id}`)}
                           className="flex min-w-0 flex-1 items-center gap-3 text-left"
                         >
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                            <TypeIcon className="h-4 w-4" />
-                          </span>
+                          <CategoryIcon name={EVENT_TYPE_ICON_NAME[item.type]} className="h-9 w-9 shadow-sm" />
                           <span className="min-w-0 flex-1">
                             <span className="flex items-center gap-1.5">
                               <span className="truncate text-sm font-semibold text-foreground">{item.name}</span>

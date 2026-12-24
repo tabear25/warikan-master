@@ -28,6 +28,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Badge, badgeVariants } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { AppHeader } from "@/components/app-header";
+import { CategoryIcon } from "@/components/category-icon";
 import { FeatureIconTile } from "@/components/logo";
 import { MemberAvatar } from "@/components/member-avatar";
 import { ScheduleTab } from "@/components/schedule-tab";
@@ -36,7 +37,7 @@ import { cn } from "@/lib/utils";
 import { hasMathOperator, parseAmountYen } from "@/lib/calc";
 import { getMyMemberId, setMyMemberId } from "@/lib/my-member";
 import { recordRecentEvent } from "@/lib/recent-events";
-import { EVENT_TYPE_ICON, EVENT_TYPE_LABEL, formatShortDate } from "@/lib/schedule";
+import { EVENT_TYPE_ICON_NAME, EVENT_TYPE_LABEL, formatShortDate } from "@/lib/schedule";
 import {
   Plus, PlusCircle, Trash2, Users, Receipt, ArrowRight, CheckCircle2,
   Wallet, Pencil, Share2, Copy, Check, UserPlus, FileDown, Image as ImageIcon, ClipboardCopy,
@@ -839,26 +840,23 @@ function EventSettingsDialog({ open, onOpenChange, event }: { open: boolean; onO
               onValueChange={(value) => setType(value as EventType)}
               className="grid grid-cols-3 gap-2"
             >
-              {EVENT_TYPES.map((value) => {
-                const Icon = EVENT_TYPE_ICON[value];
-                return (
-                  <label
-                    key={value}
-                    htmlFor={`settings-type-${value}`}
-                    className={cn(
-                      "flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border-2 p-2.5 text-xs font-semibold transition-all duration-200",
-                      type === value
-                        ? "border-primary bg-primary/10 text-primary shadow-xs"
-                        : "border-border text-muted-foreground hover:border-input hover:text-foreground",
-                    )}
-                    data-testid={`settings-type-${value}`}
-                  >
-                    <RadioGroupItem value={value} id={`settings-type-${value}`} className="sr-only" />
-                    <Icon className="h-4 w-4" />
-                    {EVENT_TYPE_LABEL[value]}
-                  </label>
-                );
-              })}
+              {EVENT_TYPES.map((value) => (
+                <label
+                  key={value}
+                  htmlFor={`settings-type-${value}`}
+                  className={cn(
+                    "flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border-2 p-2.5 text-xs font-semibold transition-all duration-200",
+                    type === value
+                      ? "border-primary bg-primary/10 text-primary shadow-xs"
+                      : "border-border text-muted-foreground hover:border-input hover:text-foreground",
+                  )}
+                  data-testid={`settings-type-${value}`}
+                >
+                  <RadioGroupItem value={value} id={`settings-type-${value}`} className="sr-only" />
+                  <CategoryIcon name={EVENT_TYPE_ICON_NAME[value]} className="h-8 w-8 shadow-sm" />
+                  {EVENT_TYPE_LABEL[value]}
+                </label>
+              ))}
             </RadioGroup>
             <p className="text-xs text-muted-foreground">
               「旅行」にするとスケジュールタブが使えます。種類を変えても登録済みの予定は消えません。
@@ -2250,7 +2248,6 @@ export default function EventPage() {
   const isTrip = event?.type === "trip";
   const eventTypeKey: EventType =
     event && (EVENT_TYPES as readonly string[]).includes(event.type) ? (event.type as EventType) : "other";
-  const EventTypeIcon = EVENT_TYPE_ICON[eventTypeKey];
   const tripRange = event?.startDate
     ? `${formatShortDate(event.startDate)}${event.endDate ? ` – ${formatShortDate(event.endDate)}` : ""}`
     : null;
@@ -2469,13 +2466,13 @@ export default function EventPage() {
             <button
               onClick={() => { if (!event.isSettled) setSettingsOpen(true); }}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border border-border bg-card/70 px-2.5 py-1 text-xs text-muted-foreground shadow-xs backdrop-blur-sm transition-colors duration-200",
+                "inline-flex items-center gap-1.5 rounded-full border border-border bg-card/70 py-1 pl-1.5 pr-2.5 text-xs text-muted-foreground shadow-xs backdrop-blur-sm transition-colors duration-200",
                 event.isSettled ? "cursor-default" : "hover:text-foreground",
               )}
               data-testid="button-event-settings"
               aria-label="イベント設定"
             >
-              <EventTypeIcon className="h-3 w-3 text-primary" />
+              <CategoryIcon name={EVENT_TYPE_ICON_NAME[eventTypeKey]} className="h-4 w-4" />
               <span className="font-medium text-foreground">{EVENT_TYPE_LABEL[eventTypeKey]}</span>
               {isTrip && tripRange && <span>{tripRange}</span>}
               {!event.isSettled && <Pencil className="h-3 w-3" />}
