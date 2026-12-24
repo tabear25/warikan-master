@@ -10,11 +10,12 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useToast } from "@/hooks/use-toast";
 import { AppHeader } from "@/components/app-header";
+import { CategoryIcon } from "@/components/category-icon";
 import { MemberAvatar } from "@/components/member-avatar";
 import { TripDateRangeInput } from "@/components/trip-date-range-input";
 import { cn } from "@/lib/utils";
 import { recordRecentEvent } from "@/lib/recent-events";
-import { EVENT_TYPE_ICON, EVENT_TYPE_LABEL } from "@/lib/schedule";
+import { EVENT_TYPE_ICON_NAME, EVENT_TYPE_LABEL } from "@/lib/schedule";
 import { Plus, Trash2, ChevronRight } from "lucide-react";
 import type { Event, EventType, Member } from "@shared/schema";
 import { EVENT_TYPES, LIMITS } from "@shared/schema";
@@ -190,26 +191,23 @@ export default function CreateEvent() {
                       onValueChange={(value) => setEventType(value as EventType)}
                       className="grid grid-cols-3 gap-2"
                     >
-                      {EVENT_TYPES.map((type) => {
-                        const Icon = EVENT_TYPE_ICON[type];
-                        return (
-                          <label
-                            key={type}
-                            htmlFor={`event-type-${type}`}
-                            className={cn(
-                              "flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border-2 p-2.5 text-xs font-semibold transition-all duration-200",
-                              eventType === type
-                                ? "border-primary bg-primary/10 text-primary shadow-xs"
-                                : "border-border text-muted-foreground hover:border-input hover:text-foreground",
-                            )}
-                            data-testid={`event-type-${type}`}
-                          >
-                            <RadioGroupItem value={type} id={`event-type-${type}`} className="sr-only" />
-                            <Icon className="h-4 w-4" />
-                            {EVENT_TYPE_LABEL[type]}
-                          </label>
-                        );
-                      })}
+                      {EVENT_TYPES.map((type) => (
+                        <label
+                          key={type}
+                          htmlFor={`event-type-${type}`}
+                          className={cn(
+                            "flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border-2 p-2.5 text-xs font-semibold transition-all duration-200",
+                            eventType === type
+                              ? "border-primary bg-primary/10 text-primary shadow-xs"
+                              : "border-border text-muted-foreground hover:border-input hover:text-foreground",
+                          )}
+                          data-testid={`event-type-${type}`}
+                        >
+                          <RadioGroupItem value={type} id={`event-type-${type}`} className="sr-only" />
+                          <CategoryIcon name={EVENT_TYPE_ICON_NAME[type]} className="h-8 w-8 shadow-sm" />
+                          {EVENT_TYPE_LABEL[type]}
+                        </label>
+                      ))}
                     </RadioGroup>
                     {eventType === "trip" && (
                       <p className="text-xs text-muted-foreground">
