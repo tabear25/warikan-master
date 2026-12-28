@@ -73,7 +73,7 @@ function DarkModeAnswer() {
   const { theme, toggleTheme } = useTheme();
   return (
     <>
-      画面右上の月／太陽アイコンを押すと、ダークモードとライトモードを切り替えられます。
+      画面右上の月と太陽のスイッチを押すと、ダークモードとライトモードを切り替えられます。
       <button
         onClick={toggleTheme}
         className="ml-1 font-semibold text-primary underline-offset-4 hover:underline"
@@ -272,7 +272,7 @@ const FAQ_CATEGORIES: FaqCategory[] = [
         id: "dark-mode",
         question: "ダークモードに切り替えたい",
         answer: <DarkModeAnswer />,
-        searchText: "月 太陽 アイコン ダークモード ライトモード テーマ 切り替え 黒 白",
+        searchText: "月 太陽 日食 スイッチ アイコン ダークモード ライトモード テーマ 切り替え 黒 白",
       },
     ],
   },

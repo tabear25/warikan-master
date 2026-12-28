@@ -1,7 +1,6 @@
 import { Link } from "wouter";
-import { ArrowLeft, Moon, Sun } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { useTheme } from "@/components/theme-provider";
+import { ArrowLeft } from "lucide-react";
+import { ThemeSwitch } from "@/components/theme-switch";
 import { WaricanLogo } from "@/components/logo";
 import { cn } from "@/lib/utils";
 
@@ -10,7 +9,7 @@ interface AppHeaderProps {
   backHref?: string;
   /** ロゴの右に出すタイトル。Skeleton などのノードも渡せる */
   title?: React.ReactNode;
-  /** テーマ切替ボタンの左に並べる追加アクション */
+  /** テーマ切替スイッチの左に並べる追加アクション */
   actions?: React.ReactNode;
   /** コンテンツの最大幅。管理画面のみ広い */
   width?: "lg" | "3xl";
@@ -18,11 +17,9 @@ interface AppHeaderProps {
 
 /**
  * 全ページ共通のガラス質スティッキーヘッダー。
- * 戻る・テーマ切替の data-testid / aria はここで一元管理する。
+ * 戻るボタンの data-testid / aria はここで、テーマ切替のものは ThemeSwitch で一元管理する。
  */
 export function AppHeader({ backHref, title, actions, width = "lg" }: AppHeaderProps) {
-  const { theme, toggleTheme } = useTheme();
-
   return (
     // 実線ボーダーではなくスクロールエッジで、コンテンツがガラスの下を
     // 通り抜けていく感覚を保つ
@@ -50,16 +47,7 @@ export function AppHeader({ backHref, title, actions, width = "lg" }: AppHeaderP
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {actions}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="rounded-full"
-            onClick={toggleTheme}
-            data-testid="button-toggle-theme"
-            aria-label="テーマ切り替え"
-          >
-            {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </Button>
+          <ThemeSwitch className="ml-1" />
         </div>
       </div>
     </header>
