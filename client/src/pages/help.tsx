@@ -73,7 +73,9 @@ function DarkModeAnswer() {
   const { theme, toggleTheme } = useTheme();
   return (
     <>
-      画面右上の月／太陽アイコンを押すと、ダークモードとライトモードを切り替えられます。
+      画面右上にある月と太陽のスイッチを押すと切り替えられます。
+      月を指でスライドさせて、太陽に重ねるとダークモード、太陽から遠ざけるとライトモードになります。
+      選んだモードはお使いのブラウザに保存され、次に開いたときも引き継がれます。
       <button
         onClick={toggleTheme}
         className="ml-1 font-semibold text-primary underline-offset-4 hover:underline"
@@ -272,7 +274,21 @@ const FAQ_CATEGORIES: FaqCategory[] = [
         id: "dark-mode",
         question: "ダークモードに切り替えたい",
         answer: <DarkModeAnswer />,
-        searchText: "月 太陽 アイコン ダークモード ライトモード テーマ 切り替え 黒 白",
+        searchText:
+          "月と太陽のスイッチを押すと切り替えられます スライド ドラッグ 重ねる 遠ざける 日食 アイコン ダークモード ライトモード テーマ 切り替え 黒 白 夜 ブラウザに保存 引き継がれます",
+      },
+      {
+        id: "reduce-motion",
+        question: "切り替えのアニメーションを止めたい",
+        answer: (
+          <>
+            端末の設定で画面の動きを減らすと、演出なしですぐに切り替わります。
+            アクセシビリティ（ユーザー補助）の設定にあり、iPhone では「視差効果を減らす」、Android では「アニメーションを削除」などの名前です。
+            ※端末全体の設定なので、ほかのアプリの動きにも影響します
+          </>
+        ),
+        searchText:
+          "画面の動きを減らす 視差効果を減らす アニメーションを削除 アクセシビリティ ユーザー補助 演出 止める オフ 無効 火花 日食 酔う まぶしい 重い ダークモード",
       },
     ],
   },
